@@ -24,9 +24,12 @@ def test_Tunnel_on_non_linux_system(mock_platform_system):
     a_mock.return_value = "notLinux"
     mock_platform_system.side_effect = a_mock
     with patch("socket.socket") as mock_socket:
-        with pytest.raises(Tunnel.TunnelError) as pytest_wrapped_e:
-            iface = TCPInterface(hostname="localhost", noProto=True)
-            Tunnel(iface)
+        iface = TCPInterface(hostname="localhost", noProto=True)
+        try:
+            with pytest.raises(Tunnel.TunnelError) as pytest_wrapped_e:
+                Tunnel(iface)
+        finally:
+            iface.close()
         assert pytest_wrapped_e.type == Tunnel.TunnelError
         assert mock_socket.called
 

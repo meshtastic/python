@@ -1,6 +1,7 @@
 """Common pytest code (place for fixtures)."""
 
 import argparse
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,6 +17,19 @@ from .firmware_harness import (
     is_compatible_host,
 )
 from .fw_helpers import set_region
+
+
+@pytest.fixture(autouse=True)
+def no_leaked_stream_readers():
+    """Fail a test that leaves a StreamInterface reader thread running.
+
+    Over a mocked transport the reader spins without sleeping and every MagicMock call is recorded,
+    so a leaked reader grows memory for the rest of the session until the CI runner is killed."""
+    before = {t.ident for t in threading.enumerate() if t.name == "stream reader"}
+    yield
+    leaked = [t for t in threading.enumerate() if t.name == "stream reader" and t.ident not in before and t.is_alive()]
+    assert not leaked, "test left a 'stream reader' thread running; close() the interface it created"
+
 
 # Use a different base port for the single-node fixture so it doesn't
 # conflict with the multi-node mesh fixture.
