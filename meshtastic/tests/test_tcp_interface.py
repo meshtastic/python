@@ -158,7 +158,6 @@ def test_TCPInterface_writeBytes_reconnects():
                     iface._writeBytes(b"some data")
                 mock_reconnect.assert_called_once()
         finally:
-            iface.socket.sendall.side_effect = None
             iface.close()
 
 

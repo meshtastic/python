@@ -19,16 +19,20 @@ from .firmware_harness import (
 from .fw_helpers import set_region
 
 
+# Reader threads that loop on their transport; over a MagicMock transport they spin and record every call.
+READER_THREAD_NAMES = frozenset({"stream reader", "BLEReceive"})
+
+
 @pytest.fixture(autouse=True)
-def no_leaked_stream_readers():
-    """Fail a test that leaves a StreamInterface reader thread running.
+def no_leaked_reader_threads():
+    """Fail a test that leaves an interface reader thread running.
 
     Over a mocked transport the reader spins without sleeping and every MagicMock call is recorded,
     so a leaked reader grows memory for the rest of the session until the CI runner is killed."""
-    before = {t.ident for t in threading.enumerate() if t.name == "stream reader"}
+    before = set(threading.enumerate())
     yield
-    leaked = [t for t in threading.enumerate() if t.name == "stream reader" and t.ident not in before and t.is_alive()]
-    assert not leaked, "test left a 'stream reader' thread running; close() the interface it created"
+    leaked = [t.name for t in threading.enumerate() if t.name in READER_THREAD_NAMES and t not in before]
+    assert not leaked, f"test left reader thread(s) {leaked} running; close() the interface it created"
 
 
 # Use a different base port for the single-node fixture so it doesn't
