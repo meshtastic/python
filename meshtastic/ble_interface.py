@@ -357,13 +357,33 @@ class BLEClient:
     def async_run(self, coro):  # pylint: disable=C0116
         return asyncio.run_coroutine_threadsafe(coro, self._eventLoop)
 
-    def _run_event_loop(self):
+    def _run_event_loop(self) -> None:
         try:
             # Signal ready from WITHIN the loop to guarantee it's actually running
             self._eventLoop.call_soon(self._loop_ready.set)
             self._eventLoop.run_forever()
         finally:
-            self._eventLoop.close()
+            try:
+                # Finish pending cleanup while the private loop can still run,
+                # following the shutdown order used by asyncio.run().
+                pending = asyncio.all_tasks(self._eventLoop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    self._eventLoop.run_until_complete(
+                        asyncio.gather(*pending, return_exceptions=True)
+                    )
+                    for task in pending:
+                        if not task.cancelled() and task.exception() is not None:
+                            self._eventLoop.call_exception_handler({
+                                "message": "Unhandled exception during BLE event loop shutdown",
+                                "exception": task.exception(),
+                                "task": task,
+                            })
+                self._eventLoop.run_until_complete(self._eventLoop.shutdown_asyncgens())
+                self._eventLoop.run_until_complete(self._eventLoop.shutdown_default_executor())
+            finally:
+                self._eventLoop.close()
 
     async def _stop_event_loop(self):
         self._eventLoop.stop()
