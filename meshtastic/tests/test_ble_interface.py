@@ -1,6 +1,8 @@
 """Meshtastic unit tests for ble_interface.py"""
 
 import asyncio
+import subprocess
+import sys
 from threading import Event, Thread, current_thread
 from typing import Any, AsyncIterator, Dict, Iterator, List
 from unittest.mock import MagicMock, patch
@@ -263,3 +265,69 @@ def test_ble_client_close_joins_default_executor(ble_client_loop: BLEClient) -> 
         assert all(not worker.is_alive() for worker in workers)
     finally:
         release.set()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("resource", ["task", "generator", "executor"])
+def test_ble_client_close_bounds_unresponsive_cleanup(resource: str) -> None:
+    """Shutdown must return even when async cleanup ignores cancellation.
+
+    Isolate deliberately unfinishable work so it cannot hang pytest or leave
+    tasks attached to the test process after the client closes its loop.
+    """
+    script = r'''
+import asyncio
+import sys
+from threading import Event
+import meshtastic.ble_interface as ble
+
+ble.BLE_SHUTDOWN_TIMEOUT = 0.05
+client = ble.BLEClient()
+started = Event()
+generators = []
+
+async def unresponsive():
+    started.set()
+    while True:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            continue
+
+async def values():
+    try:
+        yield 1
+    finally:
+        await unresponsive()
+
+async def prime_generator():
+    generator = values()
+    generators.append(generator)
+    await generator.__anext__()
+
+resource = sys.argv[1]
+if resource == "task":
+    client.async_run(unresponsive())
+    assert started.wait(timeout=2)
+elif resource == "generator":
+    client.async_await(prime_generator())
+else:
+    client._eventLoop.shutdown_default_executor = unresponsive
+
+client.close()
+assert started.is_set()
+assert client._eventLoop.is_closed()
+assert not client._eventThread.is_alive()
+print("BLE_CLOSE_RETURNED")
+'''
+    completed = subprocess.run(
+        [sys.executable, "-c", script, resource],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "BLE_CLOSE_RETURNED" in completed.stdout
+    assert "Timed out" in completed.stderr

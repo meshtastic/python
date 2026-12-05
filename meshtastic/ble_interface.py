@@ -8,7 +8,7 @@ import sys
 import time
 import io
 from threading import Thread, Event
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Set
 
 import google.protobuf
 from bleak import BleakClient, BleakScanner, BLEDevice
@@ -24,6 +24,7 @@ FROMRADIO_UUID = "2c55e69e-4993-11ed-b878-0242ac120002"
 FROMNUM_UUID = "ed9da18c-a800-4f66-a670-aa7547e34453"
 LEGACY_LOGRADIO_UUID = "6c6fd238-78fa-436b-aacf-15c5be1ef2e2"
 LOGRADIO_UUID = "5a3d6e49-06e6-4423-9944-e9de8cdf9547"
+BLE_SHUTDOWN_TIMEOUT = 5.0
 logger = logging.getLogger(__name__)
 
 
@@ -364,26 +365,36 @@ class BLEClient:
             self._eventLoop.run_forever()
         finally:
             try:
-                # Finish pending cleanup while the private loop can still run,
-                # following the shutdown order used by asyncio.run().
                 pending = asyncio.all_tasks(self._eventLoop)
-                for task in pending:
-                    task.cancel()
-                if pending:
-                    self._eventLoop.run_until_complete(
-                        asyncio.gather(*pending, return_exceptions=True)
-                    )
-                    for task in pending:
-                        if not task.cancelled() and task.exception() is not None:
-                            self._eventLoop.call_exception_handler({
-                                "message": "Unhandled exception during BLE event loop shutdown",
-                                "exception": task.exception(),
-                                "task": task,
-                            })
-                self._eventLoop.run_until_complete(self._eventLoop.shutdown_asyncgens())
-                self._eventLoop.run_until_complete(self._eventLoop.shutdown_default_executor())
+                shutdown = self._eventLoop.create_task(self._shutdown_event_loop(pending))
+                # wait_for() also waits for cancellation to finish, which can
+                # hang if a BLE task gets stuck in its cancellation handler.
+                done, _ = self._eventLoop.run_until_complete(
+                    asyncio.wait({shutdown}, timeout=BLE_SHUTDOWN_TIMEOUT)
+                )
+                if shutdown in done:
+                    shutdown.result()
+                else:
+                    logger.warning("Timed out cleaning up the BLE event loop")
+                    shutdown.cancel()
             finally:
                 self._eventLoop.close()
+
+    async def _shutdown_event_loop(self, pending: Set[asyncio.Task[Any]]) -> None:
+        # Follow asyncio.run()'s shutdown order within the overall time limit.
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in pending:
+                if not task.cancelled() and task.exception() is not None:
+                    self._eventLoop.call_exception_handler({
+                        "message": "Unhandled exception during BLE event loop shutdown",
+                        "exception": task.exception(),
+                        "task": task,
+                    })
+        await self._eventLoop.shutdown_asyncgens()
+        await self._eventLoop.shutdown_default_executor()
 
     async def _stop_event_loop(self):
         self._eventLoop.stop()
