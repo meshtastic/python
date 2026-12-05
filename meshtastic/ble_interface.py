@@ -7,6 +7,7 @@ import struct
 import sys
 import time
 import io
+from concurrent.futures import ThreadPoolExecutor
 from threading import Thread, Event
 from typing import Any, List, Optional, Set
 
@@ -292,6 +293,8 @@ class BLEClient:
     def __init__(self, address=None, **kwargs) -> None:
         self._loop_ready = Event()
         self._eventLoop = asyncio.new_event_loop()
+        self._executor = ThreadPoolExecutor(thread_name_prefix="BLEClient")
+        self._eventLoop.set_default_executor(self._executor)
         self._eventThread = Thread(
             target=self._run_event_loop, name="BLEClient", daemon=True
         )
@@ -394,7 +397,29 @@ class BLEClient:
                         "task": task,
                     })
         await self._eventLoop.shutdown_asyncgens()
-        await self._eventLoop.shutdown_default_executor()
+        await self._shutdown_executor()
+
+    async def _shutdown_executor(self) -> None:
+        # Python 3.11's shutdown_default_executor() joins a thread in its
+        # finally block, even when cancellation or coroutine destruction caused
+        # the exit. Keep that blocking join outside the BLE event-loop thread.
+        finished = Event()
+        errors: List[Exception] = []
+
+        def shutdown() -> None:
+            try:
+                self._executor.shutdown(wait=True)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                # Do not schedule callbacks on a loop that may already be closed.
+                finished.set()
+
+        Thread(target=shutdown, name="BLEExecutorShutdown", daemon=True).start()
+        while not finished.is_set():
+            await asyncio.sleep(0.01)
+        if errors:
+            raise errors[0]
 
     async def _stop_event_loop(self):
         self._eventLoop.stop()

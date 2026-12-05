@@ -268,7 +268,61 @@ def test_ble_client_close_joins_default_executor(ble_client_loop: BLEClient) -> 
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("resource", ["task", "generator", "executor"])
+@pytest.mark.parametrize("await_worker", [False, True])
+def test_ble_client_close_bounds_real_executor(
+    ble_client_loop: BLEClient, monkeypatch: pytest.MonkeyPatch, await_worker: bool
+) -> None:
+    """Closing must return before an independently released executor job finishes."""
+    monkeypatch.setattr("meshtastic.ble_interface.BLE_SHUTDOWN_TIMEOUT", 0.05)
+    started = Event()
+    release = Event()
+    finished = Event()
+    closed = Event()
+    workers: List[Thread] = []
+    errors: List[BaseException] = []
+
+    def work() -> None:
+        workers.append(current_thread())
+        started.set()
+        release.wait()
+        finished.set()
+
+    async def submit() -> None:
+        future = asyncio.get_running_loop().run_in_executor(None, work)
+        if await_worker:
+            await future
+
+    def close_client() -> None:
+        try:
+            ble_client_loop.close()
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            closed.set()
+
+    closer = Thread(target=close_client, daemon=True)
+    ble_client_loop.async_run(submit())
+    try:
+        assert started.wait(timeout=5)
+        closer.start()
+        assert closed.wait(timeout=2), "close() waited for blocked executor work"
+        assert not errors
+        assert not finished.is_set()
+        assert ble_client_loop._eventLoop.is_closed()
+        assert not ble_client_loop._eventThread.is_alive()
+    finally:
+        # Release only after testing close(), including when the regression fails.
+        release.set()
+        if closer.ident is not None:
+            closer.join(timeout=5)
+        for worker in workers:
+            worker.join(timeout=5)
+    assert finished.is_set()
+    assert all(not worker.is_alive() for worker in workers)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("resource", ["task", "generator"])
 def test_ble_client_close_bounds_unresponsive_cleanup(resource: str) -> None:
     """Shutdown must return even when async cleanup ignores cancellation.
 
@@ -309,10 +363,8 @@ resource = sys.argv[1]
 if resource == "task":
     client.async_run(unresponsive())
     assert started.wait(timeout=2)
-elif resource == "generator":
-    client.async_await(prime_generator())
 else:
-    client._eventLoop.shutdown_default_executor = unresponsive
+    client.async_await(prime_generator())
 
 client.close()
 assert started.is_set()
