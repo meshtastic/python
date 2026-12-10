@@ -79,6 +79,14 @@ BITFIELD_ENUMS = {
     "position.position_flags": config_pb2.Config.PositionConfig.PositionFlags,
 }
 
+# Protobuf C++ types of integer fields; hex typed for these is read as a number.
+_INTEGER_CPP_TYPES = (
+    FieldDescriptor.CPPTYPE_INT32,
+    FieldDescriptor.CPPTYPE_INT64,
+    FieldDescriptor.CPPTYPE_UINT32,
+    FieldDescriptor.CPPTYPE_UINT64,
+)
+
 def onReceive(packet, interface) -> None:
     """Callback invoked when a packet arrives"""
     args = mt_config.args
@@ -256,7 +264,16 @@ def setPref(config, comp_name, raw_val) -> bool:
     uni_name = pref.json_name if mt_config.camel_case else pref.name  # type: ignore[attr-defined]
     logger.debug(f"Resolved {comp_name} to protobuf field {snake_name}")
 
-    if isinstance(raw_val, str):
+    if (
+        isinstance(raw_val, str)
+        and raw_val.lower().startswith("0x")
+        and pref.cpp_type in _INTEGER_CPP_TYPES
+    ):
+        # fromStr() reads "0x1E" as bytes (and raises on odd-length hex), which an
+        # integer field cannot take, so read hex typed for an integer field as a number.
+        # A malformed value raises ValueError, which the CLI reports as "Aborting due to".
+        val = int(raw_val, 16)
+    elif isinstance(raw_val, str):
         val = meshtastic.util.fromStr(raw_val)
     else:
         val = raw_val

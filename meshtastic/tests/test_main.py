@@ -1125,6 +1125,47 @@ def test_main_set_valid(mocked_findports, mocked_serial, mocked_open, mocked_hup
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_setPref_hex_value_for_integer_field(capsys):
+    """Hex typed for an integer field is read as a number, with odd or even digit counts"""
+    config = LocalConfig()
+    assert setPref(config, "device.node_info_broadcast_secs", "0x100")
+    assert config.device.node_info_broadcast_secs == 0x100
+    assert setPref(config, "position.gps_update_interval", "0x1E")
+    assert config.position.gps_update_interval == 0x1E
+    capsys.readouterr()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_setPref_hex_value_for_repeated_integer_field(capsys):
+    """Hex node IDs can be added to a repeated integer field such as lora.ignore_incoming"""
+    config = LocalConfig()
+    assert setPref(config, "lora.ignore_incoming", "0x7c5a37e0")
+    assert list(config.lora.ignore_incoming) == [0x7C5A37E0]
+    capsys.readouterr()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_setPref_invalid_hex_for_integer_field():
+    """A malformed hex value for an integer field is rejected with a ValueError"""
+    config = LocalConfig()
+    with pytest.raises(ValueError):
+        setPref(config, "device.node_info_broadcast_secs", "0xZZ")
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_setPref_hex_value_for_bytes_field_unchanged(capsys):
+    """Hex typed for a bytes field is still stored as bytes"""
+    config = LocalConfig()
+    assert setPref(config, "security.private_key", "0x0102")
+    assert config.security.private_key == b"\x01\x02"
+    capsys.readouterr()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 @patch("meshtastic.serial_interface.SerialInterface._set_hupcl_with_termios")
 @patch("builtins.open", new_callable=mock_open, read_data=b"{}")
 @patch("serial.Serial")
