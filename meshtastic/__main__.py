@@ -314,7 +314,8 @@ def setPref(config, comp_name, raw_val) -> bool:
             config_values = getattr(config_part, config_type.name)
             setattr(config_values, pref.name, str(val))
     elif type(val) == list:
-        new_vals = [meshtastic.util.fromStr(x) for x in val]
+        # YAML lists can already hold typed values (e.g. ints from --export-config)
+        new_vals = [meshtastic.util.fromStr(x) if isinstance(x, str) else x for x in val]
         config_values = getattr(config_part, config_type.name)
         getattr(config_values, pref.name)[:] = new_vals
     else:
