@@ -1125,6 +1125,31 @@ def test_main_set_valid(mocked_findports, mocked_serial, mocked_open, mocked_hup
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_setPref_string_field_keeps_leading_zero(capsys):
+    """String fields keep the typed text; a leading zero must not be dropped"""
+    config = LocalConfig()
+    assert setPref(config, "network.wifi_psk", "0123456789")
+    assert config.network.wifi_psk == "0123456789"
+    assert setPref(config, "network.wifi_ssid", "12345")
+    assert config.network.wifi_ssid == "12345"
+    out, _ = capsys.readouterr()
+    assert "Set network.wifi_psk to 0123456789" in out
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_setPref_numeric_field_still_parsed(capsys):
+    """Non-string fields are still converted from the typed text"""
+    config = LocalConfig()
+    assert setPref(config, "bluetooth.fixed_pin", "123456")
+    assert config.bluetooth.fixed_pin == 123456
+    assert setPref(config, "network.wifi_enabled", "true")
+    assert config.network.wifi_enabled is True
+    capsys.readouterr()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 @patch("meshtastic.serial_interface.SerialInterface._set_hupcl_with_termios")
 @patch("builtins.open", new_callable=mock_open, read_data=b"{}")
 @patch("serial.Serial")

@@ -256,10 +256,14 @@ def setPref(config, comp_name, raw_val) -> bool:
     uni_name = pref.json_name if mt_config.camel_case else pref.name  # type: ignore[attr-defined]
     logger.debug(f"Resolved {comp_name} to protobuf field {snake_name}")
 
-    if isinstance(raw_val, str):
-        val = meshtastic.util.fromStr(raw_val)
-    else:
+    if not isinstance(raw_val, str):
         val = raw_val
+    elif pref.type == FieldDescriptor.TYPE_STRING and not _is_repeated_field(pref):
+        # String fields (e.g. network.wifi_psk) must keep the text exactly as typed;
+        # guessing a type would turn "0123456789" into the int 123456789.
+        val = raw_val
+    else:
+        val = meshtastic.util.fromStr(raw_val)
     logger.debug(f"valStr:{raw_val} val:{val}")
 
     if snake_name == "wifi_psk" and len(str(raw_val)) < 8:
