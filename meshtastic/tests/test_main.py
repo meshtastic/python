@@ -3904,6 +3904,25 @@ def test_main_setPref_bitfield_raw_integer(capsys):
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_main_setPref_repeated_int_list_from_yaml(capsys):
+    """Test setPref() accepts a YAML list of ints for a repeated integer field."""
+    config = Config()
+    assert setPref(config, "lora.ignore_incoming", [305419896, 42]) is True
+    assert list(config.lora.ignore_incoming) == [305419896, 42]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_profile_from_yaml_exported_ignore_incoming():
+    """_profile_from_yaml() accepts the int list that --export-config writes for ignore_incoming"""
+    configuration = {"config": {"lora": {"ignoreIncoming": [305419896, 42]}}}
+    profile = _profile_from_yaml(configuration)
+
+    assert list(profile.config.lora.ignore_incoming) == [305419896, 42]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 def test_main_setPref_bitfield_invalid_name(capsys):
     """Test setPref() rejects unknown bitfield flag names."""
     config = Config()
