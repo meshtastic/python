@@ -1171,6 +1171,46 @@ def test_writeConfig_traffic_management():
     assert sent_admin[0].set_module_config.traffic_management.rate_limit_window_secs == 60
 
 
+_CONFIG_SECTIONS = [f.name for f in localonly_pb2.LocalConfig.DESCRIPTOR.fields if f.name != "version"]
+_MODULE_CONFIG_SECTIONS = [f.name for f in localonly_pb2.LocalModuleConfig.DESCRIPTOR.fields if f.name != "version"]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    "admin_field,section",
+    [("set_config", s) for s in _CONFIG_SECTIONS] + [("set_module_config", s) for s in _MODULE_CONFIG_SECTIONS],
+)
+def test_writeConfig_sends_every_section(admin_field, section):
+    """Every section of LocalConfig/LocalModuleConfig must be writable, so `--set <section>.<field>`
+    reaches the device; a section missing from writeConfig exited with 'No valid config'."""
+    iface = MagicMock(autospec=SerialInterface)
+    anode = Node(iface, 123, noProto=True)
+
+    sent_admin = []
+
+    def capture_send(p, *args, **kwargs): # pylint: disable=W0613
+        sent_admin.append(p)
+
+    with patch.object(anode, "_sendAdmin", side_effect=capture_send):
+        anode.writeConfig(section)
+
+    assert len(sent_admin) == 1
+    sent = getattr(sent_admin[0], admin_field)
+    assert sent.WhichOneof("payload_variant") == section
+
+
+@pytest.mark.unit
+def test_writeConfig_rejects_version(capsys):
+    """`version` is a field of LocalConfig/LocalModuleConfig but not a settable section."""
+    anode = Node("foo", "bar", noProto=True)
+
+    with pytest.raises(SystemExit):
+        anode.writeConfig("version")
+    out, _ = capsys.readouterr()
+    assert re.search(r"Error: No valid config with name version", out)
+
+
 # TODO
 # @pytest.mark.unit
 # def test_writeConfig(caplog):
