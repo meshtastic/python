@@ -197,62 +197,18 @@ class Node:
         return self._timeout.waitForSet(self, attrs=("localConfig", attribute))
 
     def writeConfig(self, config_name):
-        """Write the current (edited) localConfig to the device"""
+        """Write the named, edited localConfig or moduleConfig section (e.g. "lora", "statusmessage") to the device"""
         if self.localConfig is None:
             our_exit("Error: No localConfig has been read")
 
         p = admin_pb2.AdminMessage()
 
-        if config_name == "device":
-            p.set_config.device.CopyFrom(self.localConfig.device)
-        elif config_name == "position":
-            p.set_config.position.CopyFrom(self.localConfig.position)
-        elif config_name == "power":
-            p.set_config.power.CopyFrom(self.localConfig.power)
-        elif config_name == "network":
-            p.set_config.network.CopyFrom(self.localConfig.network)
-        elif config_name == "display":
-            p.set_config.display.CopyFrom(self.localConfig.display)
-        elif config_name == "lora":
-            p.set_config.lora.CopyFrom(self.localConfig.lora)
-        elif config_name == "bluetooth":
-            p.set_config.bluetooth.CopyFrom(self.localConfig.bluetooth)
-        elif config_name == "security":
-            p.set_config.security.CopyFrom(self.localConfig.security)
-        elif config_name == "mqtt":
-            p.set_module_config.mqtt.CopyFrom(self.moduleConfig.mqtt)
-        elif config_name == "serial":
-            p.set_module_config.serial.CopyFrom(self.moduleConfig.serial)
-        elif config_name == "external_notification":
-            p.set_module_config.external_notification.CopyFrom(
-                self.moduleConfig.external_notification
-            )
-        elif config_name == "store_forward":
-            p.set_module_config.store_forward.CopyFrom(self.moduleConfig.store_forward)
-        elif config_name == "range_test":
-            p.set_module_config.range_test.CopyFrom(self.moduleConfig.range_test)
-        elif config_name == "telemetry":
-            p.set_module_config.telemetry.CopyFrom(self.moduleConfig.telemetry)
-        elif config_name == "canned_message":
-            p.set_module_config.canned_message.CopyFrom(
-                self.moduleConfig.canned_message
-            )
-        elif config_name == "audio":
-            p.set_module_config.audio.CopyFrom(self.moduleConfig.audio)
-        elif config_name == "remote_hardware":
-            p.set_module_config.remote_hardware.CopyFrom(
-                self.moduleConfig.remote_hardware
-            )
-        elif config_name == "neighbor_info":
-            p.set_module_config.neighbor_info.CopyFrom(self.moduleConfig.neighbor_info)
-        elif config_name == "detection_sensor":
-            p.set_module_config.detection_sensor.CopyFrom(self.moduleConfig.detection_sensor)
-        elif config_name == "ambient_lighting":
-            p.set_module_config.ambient_lighting.CopyFrom(self.moduleConfig.ambient_lighting)
-        elif config_name == "paxcounter":
-            p.set_module_config.paxcounter.CopyFrom(self.moduleConfig.paxcounter)
-        elif config_name == "traffic_management":
-            p.set_module_config.traffic_management.CopyFrom(self.moduleConfig.traffic_management)
+        # A section is writable when it exists both in the stored config and in the admin
+        # set_config/set_module_config oneof; this excludes LocalConfig.version and the like.
+        if config_name in p.set_config.DESCRIPTOR.fields_by_name and config_name in self.localConfig.DESCRIPTOR.fields_by_name:
+            getattr(p.set_config, config_name).CopyFrom(getattr(self.localConfig, config_name))
+        elif config_name in p.set_module_config.DESCRIPTOR.fields_by_name and config_name in self.moduleConfig.DESCRIPTOR.fields_by_name:
+            getattr(p.set_module_config, config_name).CopyFrom(getattr(self.moduleConfig, config_name))
         else:
             our_exit(f"Error: No valid config with name {config_name}")
 
