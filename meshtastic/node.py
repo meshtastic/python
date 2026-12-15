@@ -197,7 +197,7 @@ class Node:
         return self._timeout.waitForSet(self, attrs=("localConfig", attribute))
 
     def writeConfig(self, config_name):
-        """Write the current (edited) localConfig to the device"""
+        """Write the named, edited localConfig or moduleConfig section (e.g. "lora", "statusmessage") to the device"""
         if self.localConfig is None:
             our_exit("Error: No localConfig has been read")
 
