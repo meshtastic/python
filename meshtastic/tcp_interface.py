@@ -130,9 +130,10 @@ class TCPInterface(StreamInterface):
 
     def _writeBytes(self, b: bytes) -> None:
         """Write an array of bytes to our stream"""
-        if self.socket is not None:
+        sock = self.socket
+        if sock is not None:
             try:
-                self.socket.sendall(b)
+                sock.sendall(b)
             except OSError as e:
                 if self._wantExit:
                     # A write that races with close() (for example the first heartbeat

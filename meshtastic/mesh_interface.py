@@ -1260,11 +1260,13 @@ class MeshInterface:  # pylint: disable=R0902
 
             resentQueue = collections.OrderedDict()
 
-            while self.queue:
+            while self.queue and not self._wantExit:
                 # logger.warn("queue: " + " ".join(f'{k:08x}' for k in self.queue))
-                while not self._queueHasFreeSpace():
+                while not self._queueHasFreeSpace() and not self._wantExit:
                     logger.debug("Waiting for free space in TX Queue")
                     time.sleep(0.5)
+                if self._wantExit:
+                    break
                 try:
                     toResend = self.queue.popitem(last=False)
                 except KeyError:
