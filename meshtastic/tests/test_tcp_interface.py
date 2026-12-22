@@ -152,10 +152,13 @@ def test_TCPInterface_writeBytes_reconnects():
         iface = TCPInterface(hostname="localhost", noProto=True)
         iface.socket.sendall.side_effect = OSError("Broken pipe")
 
-        with patch.object(iface, "_reconnect") as mock_reconnect:
-            with pytest.raises(OSError, match="Broken pipe"):
-                iface._writeBytes(b"some data")
-            mock_reconnect.assert_called_once()
+        try:
+            with patch.object(iface, "_reconnect") as mock_reconnect:
+                with pytest.raises(OSError, match="Broken pipe"):
+                    iface._writeBytes(b"some data")
+                mock_reconnect.assert_called_once()
+        finally:
+            iface.close()
 
 
 @pytest.mark.unit

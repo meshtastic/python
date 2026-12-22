@@ -3588,18 +3588,21 @@ def test_tunnel_tunnel_arg(
 
     serialInterface = SerialInterface(noProto=True)
 
-    with caplog.at_level(logging.DEBUG):
-        with patch("meshtastic.serial_interface.SerialInterface", return_value=serialInterface):
-            with patch("time.sleep", side_effect=my_sleep):
-                with pytest.raises(SystemExit) as pytest_wrapped_e:
-                    tunnelMain()
-                    mock_platform_system.assert_called()
-                assert pytest_wrapped_e.type == SystemExit
-                assert pytest_wrapped_e.value.code == 3
-                assert re.search(r"Not starting Tunnel", caplog.text, re.MULTILINE)
-        out, err = capsys.readouterr()
-        assert re.search(r"Connected to radio", out, re.MULTILINE)
-        assert err == ""
+    try:
+        with caplog.at_level(logging.DEBUG):
+            with patch("meshtastic.serial_interface.SerialInterface", return_value=serialInterface):
+                with patch("time.sleep", side_effect=my_sleep):
+                    with pytest.raises(SystemExit) as pytest_wrapped_e:
+                        tunnelMain()
+                        mock_platform_system.assert_called()
+                    assert pytest_wrapped_e.type == SystemExit
+                    assert pytest_wrapped_e.value.code == 3
+                    assert re.search(r"Not starting Tunnel", caplog.text, re.MULTILINE)
+            out, err = capsys.readouterr()
+            assert re.search(r"Connected to radio", out, re.MULTILINE)
+            assert err == ""
+    finally:
+        serialInterface.close()
 
 
 @pytest.mark.unit
