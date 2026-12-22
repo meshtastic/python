@@ -190,7 +190,7 @@ class AdminMessage(google.protobuf.message.Message):
         """
         RANGETEST_CONFIG: AdminMessage._ModuleConfigType.ValueType  # 4
         """
-        TODO: REPLACE
+        Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
         """
         TELEMETRY_CONFIG: AdminMessage._ModuleConfigType.ValueType  # 5
         """
@@ -264,7 +264,7 @@ class AdminMessage(google.protobuf.message.Message):
     """
     RANGETEST_CONFIG: AdminMessage.ModuleConfigType.ValueType  # 4
     """
-    TODO: REPLACE
+    Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
     """
     TELEMETRY_CONFIG: AdminMessage.ModuleConfigType.ValueType  # 5
     """

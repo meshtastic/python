@@ -646,21 +646,45 @@ class ModuleConfig(google.protobuf.message.Message):
             WS85: ModuleConfig.SerialConfig._Serial_Mode.ValueType  # 6
             """Ecowitt WS85 weather station"""
             VE_DIRECT: ModuleConfig.SerialConfig._Serial_Mode.ValueType  # 7
-            """VE.Direct is a serial protocol used by Victron Energy products
+            """
+            VE.Direct is a serial protocol used by Victron Energy products
             https://beta.ivc.no/wiki/index.php/Victron_VE_Direct_DIY_Cable
+
+            Never implemented. Added 2025-05-04; no firmware release has ever read
+            this value - SerialModule has no VE_DIRECT branch on any tag or on
+            develop. No `deprecated_since`: that attribute names the release which
+            stopped honouring a value, and none ever honoured this one.
             """
             MS_CONFIG: ModuleConfig.SerialConfig._Serial_Mode.ValueType  # 8
             """Used to configure and view some parameters of MeshSolar.
             https://heltec.org/project/meshsolar/
             """
             LOG: ModuleConfig.SerialConfig._Serial_Mode.ValueType  # 9
-            """Logs mesh traffic to the serial pins, ideal for logging via openLog or similar.
-            includes other packets
+            """
+            Logs mesh traffic to the serial pins, ideal for logging via openLog or
+            similar. Includes other packets, as against LOGTEXT's text only.
+
+            Never implemented. Added 2026-01-11; SerialModule has no LOG branch, so
+            on hardware builds it falls through to the catch-all: bytes received on
+            the serial port are still sent to the mesh, and `echo` still writes this
+            node's own packets to TX, but no mesh traffic is logged. The same holds
+            for VE_DIRECT and LOGTEXT. No `deprecated_since`, for the reason given
+            on VE_DIRECT.
             """
             LOGTEXT: ModuleConfig.SerialConfig._Serial_Mode.ValueType  # 10
-            """only text (channel & DM)"""
+            """
+            Text only (channel & DM), as against LOG's every packet.
+
+            Never implemented, on the same terms as LOG above.
+            """
             MODBUS: ModuleConfig.SerialConfig._Serial_Mode.ValueType  # 11
-            """Modbus-RTU master, polls an RS485 sensor and sends telemetry"""
+            """
+            Modbus-RTU master, polls an RS485 sensor and sends telemetry.
+
+            Not yet implemented, but unlike the three above it is being written:
+            meshtastic/firmware#12064. Do not deprecate it on an "unreferenced in
+            firmware" sweep.
+            """
 
         class Serial_Mode(_Serial_Mode, metaclass=_Serial_ModeEnumTypeWrapper):
             """
@@ -677,21 +701,45 @@ class ModuleConfig(google.protobuf.message.Message):
         WS85: ModuleConfig.SerialConfig.Serial_Mode.ValueType  # 6
         """Ecowitt WS85 weather station"""
         VE_DIRECT: ModuleConfig.SerialConfig.Serial_Mode.ValueType  # 7
-        """VE.Direct is a serial protocol used by Victron Energy products
+        """
+        VE.Direct is a serial protocol used by Victron Energy products
         https://beta.ivc.no/wiki/index.php/Victron_VE_Direct_DIY_Cable
+
+        Never implemented. Added 2025-05-04; no firmware release has ever read
+        this value - SerialModule has no VE_DIRECT branch on any tag or on
+        develop. No `deprecated_since`: that attribute names the release which
+        stopped honouring a value, and none ever honoured this one.
         """
         MS_CONFIG: ModuleConfig.SerialConfig.Serial_Mode.ValueType  # 8
         """Used to configure and view some parameters of MeshSolar.
         https://heltec.org/project/meshsolar/
         """
         LOG: ModuleConfig.SerialConfig.Serial_Mode.ValueType  # 9
-        """Logs mesh traffic to the serial pins, ideal for logging via openLog or similar.
-        includes other packets
+        """
+        Logs mesh traffic to the serial pins, ideal for logging via openLog or
+        similar. Includes other packets, as against LOGTEXT's text only.
+
+        Never implemented. Added 2026-01-11; SerialModule has no LOG branch, so
+        on hardware builds it falls through to the catch-all: bytes received on
+        the serial port are still sent to the mesh, and `echo` still writes this
+        node's own packets to TX, but no mesh traffic is logged. The same holds
+        for VE_DIRECT and LOGTEXT. No `deprecated_since`, for the reason given
+        on VE_DIRECT.
         """
         LOGTEXT: ModuleConfig.SerialConfig.Serial_Mode.ValueType  # 10
-        """only text (channel & DM)"""
+        """
+        Text only (channel & DM), as against LOG's every packet.
+
+        Never implemented, on the same terms as LOG above.
+        """
         MODBUS: ModuleConfig.SerialConfig.Serial_Mode.ValueType  # 11
-        """Modbus-RTU master, polls an RS485 sensor and sends telemetry"""
+        """
+        Modbus-RTU master, polls an RS485 sensor and sends telemetry.
+
+        Not yet implemented, but unlike the three above it is being written:
+        meshtastic/firmware#12064. Do not deprecate it on an "unreferenced in
+        firmware" sweep.
+        """
 
         ENABLED_FIELD_NUMBER: builtins.int
         ECHO_FIELD_NUMBER: builtins.int
@@ -918,6 +966,7 @@ class ModuleConfig(google.protobuf.message.Message):
     class RangeTestConfig(google.protobuf.message.Message):
         """
         Preferences for the RangeTestModule
+        Deprecated in 2.8: the Range Test module is compiled out of every firmware target and no longer acts on this config.
         """
 
         DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -932,7 +981,8 @@ class ModuleConfig(google.protobuf.message.Message):
         """
         sender: builtins.int
         """
-        Send out range test messages from this node
+        Sender interval. How long to wait between sending sequential test packets.
+        0 is default which disables sending messages.
         """
         save: builtins.bool
         """
@@ -1557,7 +1607,7 @@ class ModuleConfig(google.protobuf.message.Message):
     @property
     def range_test(self) -> global___ModuleConfig.RangeTestConfig:
         """
-        TODO: REPLACE
+        Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
         """
 
     @property

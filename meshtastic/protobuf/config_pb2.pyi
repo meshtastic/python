@@ -702,6 +702,7 @@ class Config(google.protobuf.message.Message):
         LS_SECS_FIELD_NUMBER: builtins.int
         MIN_WAKE_SECS_FIELD_NUMBER: builtins.int
         DEVICE_BATTERY_INA_ADDRESS_FIELD_NUMBER: builtins.int
+        OCV_FIELD_NUMBER: builtins.int
         POWERMON_ENABLES_FIELD_NUMBER: builtins.int
         is_power_saving: builtins.bool
         """
@@ -751,6 +752,16 @@ class Config(google.protobuf.message.Message):
         If non-zero, we want powermon log outputs.  With the particular (bitfield) sources enabled.
         Note: we picked an ID of 32 so that lower more efficient IDs can be used for more frequently used options.
         """
+        @property
+        def ocv(self) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.int]:
+            """
+            Open circuit voltage curve for battery percentage estimation, in millivolts per cell.
+            Firmware divides the measured pack voltage by the board's cell count before comparing.
+            Provide exactly 11 entries, for 100%, 90%, ... 0% in that order (full to empty).
+            If unset or shorter than 11, the device's built-in curve is used. More than 11 entries
+            can't be decoded (max_count is 11), so the whole message is rejected.
+            """
+
         def __init__(
             self,
             *,
@@ -762,9 +773,10 @@ class Config(google.protobuf.message.Message):
             ls_secs: builtins.int = ...,
             min_wake_secs: builtins.int = ...,
             device_battery_ina_address: builtins.int = ...,
+            ocv: collections.abc.Iterable[builtins.int] | None = ...,
             powermon_enables: builtins.int = ...,
         ) -> None: ...
-        def ClearField(self, field_name: typing.Literal["adc_multiplier_override", b"adc_multiplier_override", "device_battery_ina_address", b"device_battery_ina_address", "is_power_saving", b"is_power_saving", "ls_secs", b"ls_secs", "min_wake_secs", b"min_wake_secs", "on_battery_shutdown_after_secs", b"on_battery_shutdown_after_secs", "powermon_enables", b"powermon_enables", "sds_secs", b"sds_secs", "wait_bluetooth_secs", b"wait_bluetooth_secs"]) -> None: ...
+        def ClearField(self, field_name: typing.Literal["adc_multiplier_override", b"adc_multiplier_override", "device_battery_ina_address", b"device_battery_ina_address", "is_power_saving", b"is_power_saving", "ls_secs", b"ls_secs", "min_wake_secs", b"min_wake_secs", "ocv", b"ocv", "on_battery_shutdown_after_secs", b"on_battery_shutdown_after_secs", "powermon_enables", b"powermon_enables", "sds_secs", b"sds_secs", "wait_bluetooth_secs", b"wait_bluetooth_secs"]) -> None: ...
 
     @typing.final
     class NetworkConfig(google.protobuf.message.Message):
@@ -872,6 +884,7 @@ class Config(google.protobuf.message.Message):
         RSYSLOG_SERVER_FIELD_NUMBER: builtins.int
         ENABLED_PROTOCOLS_FIELD_NUMBER: builtins.int
         IPV6_ENABLED_FIELD_NUMBER: builtins.int
+        WEB_ALLOWED_ORIGIN_FIELD_NUMBER: builtins.int
         wifi_enabled: builtins.bool
         """
         Enable WiFi (disables Bluetooth)
@@ -909,6 +922,11 @@ class Config(google.protobuf.message.Message):
         """
         Enable/Disable ipv6 support
         """
+        web_allowed_origin: builtins.str
+        """
+        One more browser origin, as scheme://host[:port], allowed to use the web API from another site, such as a
+        self-hosted web client. The node's own web pages and the https://<name>.meshtastic.org web clients are always allowed.
+        """
         @property
         def ipv4_config(self) -> global___Config.NetworkConfig.IpV4Config:
             """
@@ -928,9 +946,10 @@ class Config(google.protobuf.message.Message):
             rsyslog_server: builtins.str = ...,
             enabled_protocols: builtins.int = ...,
             ipv6_enabled: builtins.bool = ...,
+            web_allowed_origin: builtins.str = ...,
         ) -> None: ...
         def HasField(self, field_name: typing.Literal["ipv4_config", b"ipv4_config"]) -> builtins.bool: ...
-        def ClearField(self, field_name: typing.Literal["address_mode", b"address_mode", "enabled_protocols", b"enabled_protocols", "eth_enabled", b"eth_enabled", "ipv4_config", b"ipv4_config", "ipv6_enabled", b"ipv6_enabled", "ntp_server", b"ntp_server", "rsyslog_server", b"rsyslog_server", "wifi_enabled", b"wifi_enabled", "wifi_psk", b"wifi_psk", "wifi_ssid", b"wifi_ssid"]) -> None: ...
+        def ClearField(self, field_name: typing.Literal["address_mode", b"address_mode", "enabled_protocols", b"enabled_protocols", "eth_enabled", b"eth_enabled", "ipv4_config", b"ipv4_config", "ipv6_enabled", b"ipv6_enabled", "ntp_server", b"ntp_server", "rsyslog_server", b"rsyslog_server", "web_allowed_origin", b"web_allowed_origin", "wifi_enabled", b"wifi_enabled", "wifi_psk", b"wifi_psk", "wifi_ssid", b"wifi_ssid"]) -> None: ...
 
     @typing.final
     class DisplayConfig(google.protobuf.message.Message):
@@ -1164,6 +1183,8 @@ class Config(google.protobuf.message.Message):
         GPS_FORMAT_FIELD_NUMBER: builtins.int
         AUTO_SCREEN_CAROUSEL_SECS_FIELD_NUMBER: builtins.int
         COMPASS_NORTH_TOP_FIELD_NUMBER: builtins.int
+        BEARINGS_VIEW_RADAR_FIELD_NUMBER: builtins.int
+        RADAR_FAVORITES_ONLY_FIELD_NUMBER: builtins.int
         FLIP_SCREEN_FIELD_NUMBER: builtins.int
         UNITS_FIELD_NUMBER: builtins.int
         OLED_FIELD_NUMBER: builtins.int
@@ -1192,6 +1213,14 @@ class Config(google.protobuf.message.Message):
         """
         If this is set, the displayed compass will always point north. if unset, the old behaviour
         (top of display is heading direction) is used.
+        """
+        bearings_view_radar: builtins.bool
+        """
+        If true, the bearings and distance screen is replaced by the radar minimap.
+        """
+        radar_favorites_only: builtins.bool
+        """
+        If true, the radar minimap only plots favorite nodes.
         """
         flip_screen: builtins.bool
         """
@@ -1242,6 +1271,8 @@ class Config(google.protobuf.message.Message):
             gps_format: global___Config.DisplayConfig.DeprecatedGpsCoordinateFormat.ValueType = ...,
             auto_screen_carousel_secs: builtins.int = ...,
             compass_north_top: builtins.bool = ...,
+            bearings_view_radar: builtins.bool = ...,
+            radar_favorites_only: builtins.bool = ...,
             flip_screen: builtins.bool = ...,
             units: global___Config.DisplayConfig.DisplayUnits.ValueType = ...,
             oled: global___Config.DisplayConfig.OledType.ValueType = ...,
@@ -1253,7 +1284,7 @@ class Config(google.protobuf.message.Message):
             use_long_node_name: builtins.bool = ...,
             enable_message_bubbles: builtins.bool = ...,
         ) -> None: ...
-        def ClearField(self, field_name: typing.Literal["auto_screen_carousel_secs", b"auto_screen_carousel_secs", "compass_north_top", b"compass_north_top", "compass_orientation", b"compass_orientation", "displaymode", b"displaymode", "enable_message_bubbles", b"enable_message_bubbles", "flip_screen", b"flip_screen", "gps_format", b"gps_format", "heading_bold", b"heading_bold", "oled", b"oled", "screen_on_secs", b"screen_on_secs", "units", b"units", "use_12h_clock", b"use_12h_clock", "use_long_node_name", b"use_long_node_name", "wake_on_tap_or_motion", b"wake_on_tap_or_motion"]) -> None: ...
+        def ClearField(self, field_name: typing.Literal["auto_screen_carousel_secs", b"auto_screen_carousel_secs", "bearings_view_radar", b"bearings_view_radar", "compass_north_top", b"compass_north_top", "compass_orientation", b"compass_orientation", "displaymode", b"displaymode", "enable_message_bubbles", b"enable_message_bubbles", "flip_screen", b"flip_screen", "gps_format", b"gps_format", "heading_bold", b"heading_bold", "oled", b"oled", "radar_favorites_only", b"radar_favorites_only", "screen_on_secs", b"screen_on_secs", "units", b"units", "use_12h_clock", b"use_12h_clock", "use_long_node_name", b"use_long_node_name", "wake_on_tap_or_motion", b"wake_on_tap_or_motion"]) -> None: ...
 
     @typing.final
     class LoRaConfig(google.protobuf.message.Message):

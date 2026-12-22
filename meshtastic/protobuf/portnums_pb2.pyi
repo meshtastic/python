@@ -170,6 +170,7 @@ class _PortNumEnumTypeWrapper(google.protobuf.internal.enum_type_wrapper._EnumTy
     Optional port for messages for the range test module.
     ENCODING: ASCII Plaintext
     NOTE: This portnum traffic is not sent to the public MQTT starting at firmware version 2.2.9
+    Deprecated in 2.8: the Range Test module is compiled out of every firmware target, so nothing emits this portnum.
     """
     TELEMETRY_APP: _PortNum.ValueType  # 67
     """
@@ -429,6 +430,7 @@ RANGE_TEST_APP: PortNum.ValueType  # 66
 Optional port for messages for the range test module.
 ENCODING: ASCII Plaintext
 NOTE: This portnum traffic is not sent to the public MQTT starting at firmware version 2.2.9
+Deprecated in 2.8: the Range Test module is compiled out of every firmware target, so nothing emits this portnum.
 """
 TELEMETRY_APP: PortNum.ValueType  # 67
 """
