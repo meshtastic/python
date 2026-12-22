@@ -158,6 +158,7 @@ class LocalModuleConfig(google.protobuf.message.Message):
     def range_test(self) -> meshtastic.protobuf.module_config_pb2.ModuleConfig.RangeTestConfig:
         """
         The part of the config that is specific to the RangeTest module
+        Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
         """
 
     @property

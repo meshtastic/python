@@ -658,6 +658,18 @@ class _HardwareModelEnumTypeWrapper(google.protobuf.internal.enum_type_wrapper._
     """
     Heltec Magnetic Power Bank V2
     """
+    MESHNOLOGY_W15: _HardwareModel.ValueType  # 153
+    """
+    Meshnology W15
+    """
+    M5STACK_SOLAR_NODE: _HardwareModel.ValueType  # 154
+    """
+    M5Stack SolarNode
+    """
+    RAK11722: _HardwareModel.ValueType  # 155
+    """
+    RAK11722, Ambiq Apollo 3
+    """
     VIRTUAL_NODE: _HardwareModel.ValueType  # 254
     """
     A virtual node: a phone or desktop app acting as a mesh node of its own, with no radio hardware of its own
@@ -1303,6 +1315,18 @@ HELTEC_MESH_POCKET_V2: HardwareModel.ValueType  # 152
 """
 Heltec Magnetic Power Bank V2
 """
+MESHNOLOGY_W15: HardwareModel.ValueType  # 153
+"""
+Meshnology W15
+"""
+M5STACK_SOLAR_NODE: HardwareModel.ValueType  # 154
+"""
+M5Stack SolarNode
+"""
+RAK11722: HardwareModel.ValueType  # 155
+"""
+RAK11722, Ambiq Apollo 3
+"""
 VIRTUAL_NODE: HardwareModel.ValueType  # 254
 """
 A virtual node: a phone or desktop app acting as a mesh node of its own, with no radio hardware of its own
@@ -1612,6 +1636,7 @@ class _ExcludedModulesEnumTypeWrapper(google.protobuf.internal.enum_type_wrapper
     RANGETEST_CONFIG: _ExcludedModules.ValueType  # 16
     """
     Range Test module
+    Always set by firmware 2.8 and later, where the module is compiled out of every target; clients hide the config when it is set.
     """
     TELEMETRY_CONFIG: _ExcludedModules.ValueType  # 32
     """
@@ -1700,6 +1725,7 @@ Store and Forward module
 RANGETEST_CONFIG: ExcludedModules.ValueType  # 16
 """
 Range Test module
+Always set by firmware 2.8 and later, where the module is compiled out of every target; clients hide the config when it is set.
 """
 TELEMETRY_CONFIG: ExcludedModules.ValueType  # 32
 """
@@ -2888,6 +2914,8 @@ class Waypoint(google.protobuf.message.Message):
     NOTIFY_ON_ENTER_FIELD_NUMBER: builtins.int
     NOTIFY_ON_EXIT_FIELD_NUMBER: builtins.int
     NOTIFY_FAVORITES_ONLY_FIELD_NUMBER: builtins.int
+    LOCAL_ONLY_FIELD_NUMBER: builtins.int
+    INSIDE_POSITION_PRECISION_FIELD_NUMBER: builtins.int
     id: builtins.int
     """
     Id of the waypoint
@@ -2944,6 +2972,21 @@ class Waypoint(google.protobuf.message.Message):
     and notify_on_exit. Favorite status is resolved locally per receiver, so the
     same waypoint alerts each node only for its own favorites.
     """
+    local_only: builtins.bool
+    """
+    If true, this waypoint is never transmitted to the mesh. It is held only by the
+    device that authored it, so it can mark a place without telling anyone where that
+    place is. Receivers clear this flag on ingest, so a waypoint arriving over the mesh
+    can never present itself as local.
+    """
+    inside_position_precision: builtins.int
+    """
+    Bits of precision to apply to this device's OWN position while it is inside this
+    waypoint's geofence, overriding the configured precision whenever it is coarser.
+    Zero withholds our position entirely. Unset leaves precision alone.
+    Honoured only on a local_only waypoint authored on this device: a waypoint from the
+    mesh must never be able to change what another node shares about itself.
+    """
     @property
     def bounding_box(self) -> global___BoundingBox:
         """
@@ -2967,11 +3010,15 @@ class Waypoint(google.protobuf.message.Message):
         notify_on_enter: builtins.bool = ...,
         notify_on_exit: builtins.bool = ...,
         notify_favorites_only: builtins.bool = ...,
+        local_only: builtins.bool = ...,
+        inside_position_precision: builtins.int | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["_bounding_box", b"_bounding_box", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "latitude_i", b"latitude_i", "longitude_i", b"longitude_i"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_bounding_box", b"_bounding_box", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "description", b"description", "expire", b"expire", "geofence_radius", b"geofence_radius", "icon", b"icon", "id", b"id", "latitude_i", b"latitude_i", "locked_to", b"locked_to", "longitude_i", b"longitude_i", "name", b"name", "notify_favorites_only", b"notify_favorites_only", "notify_on_enter", b"notify_on_enter", "notify_on_exit", b"notify_on_exit"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_bounding_box", b"_bounding_box", "_inside_position_precision", b"_inside_position_precision", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "inside_position_precision", b"inside_position_precision", "latitude_i", b"latitude_i", "longitude_i", b"longitude_i"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_bounding_box", b"_bounding_box", "_inside_position_precision", b"_inside_position_precision", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "description", b"description", "expire", b"expire", "geofence_radius", b"geofence_radius", "icon", b"icon", "id", b"id", "inside_position_precision", b"inside_position_precision", "latitude_i", b"latitude_i", "local_only", b"local_only", "locked_to", b"locked_to", "longitude_i", b"longitude_i", "name", b"name", "notify_favorites_only", b"notify_favorites_only", "notify_on_enter", b"notify_on_enter", "notify_on_exit", b"notify_on_exit"]) -> None: ...
     @typing.overload
     def WhichOneof(self, oneof_group: typing.Literal["_bounding_box", b"_bounding_box"]) -> typing.Literal["bounding_box"] | None: ...
+    @typing.overload
+    def WhichOneof(self, oneof_group: typing.Literal["_inside_position_precision", b"_inside_position_precision"]) -> typing.Literal["inside_position_precision"] | None: ...
     @typing.overload
     def WhichOneof(self, oneof_group: typing.Literal["_latitude_i", b"_latitude_i"]) -> typing.Literal["latitude_i"] | None: ...
     @typing.overload

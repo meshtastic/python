@@ -261,6 +261,14 @@ class _TelemetrySensorTypeEnumTypeWrapper(google.protobuf.internal.enum_type_wra
     """
     TI INA228 20-bit current, voltage and power monitor
     """
+    MAX31865: _TelemetrySensorType.ValueType  # 59
+    """
+    Analog Devices MAX31865 RTD-to-digital converter (PT100/PT1000)
+    """
+    SGP40: _TelemetrySensorType.ValueType  # 61
+    """
+    Sensirion SGP40 VOC sensor, reporting a VOC Index via the Sensirion gas index algorithm
+    """
 
 class TelemetrySensorType(_TelemetrySensorType, metaclass=_TelemetrySensorTypeEnumTypeWrapper):
     """
@@ -502,6 +510,14 @@ AS3935 Franklin lightning sensor
 INA228: TelemetrySensorType.ValueType  # 58
 """
 TI INA228 20-bit current, voltage and power monitor
+"""
+MAX31865: TelemetrySensorType.ValueType  # 59
+"""
+Analog Devices MAX31865 RTD-to-digital converter (PT100/PT1000)
+"""
+SGP40: TelemetrySensorType.ValueType  # 61
+"""
+Sensirion SGP40 VOC sensor, reporting a VOC Index via the Sensirion gas index algorithm
 """
 global___TelemetrySensorType = TelemetrySensorType
 

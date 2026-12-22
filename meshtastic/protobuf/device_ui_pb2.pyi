@@ -301,6 +301,39 @@ class DeviceUIConfig(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    class _KeyboardBacklightMode:
+        ValueType = typing.NewType("ValueType", builtins.int)
+        V: typing_extensions.TypeAlias = ValueType
+
+    class _KeyboardBacklightModeEnumTypeWrapper(google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[DeviceUIConfig._KeyboardBacklightMode.ValueType], builtins.type):
+        DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+        OFF: DeviceUIConfig._KeyboardBacklightMode.ValueType  # 0
+        """
+        Off, until turned on from the keyboard or the menu.
+        """
+        ON: DeviceUIConfig._KeyboardBacklightMode.ValueType  # 1
+        """
+        On while the screen is on.
+        """
+        WHILE_TYPING: DeviceUIConfig._KeyboardBacklightMode.ValueType  # 2
+        """
+        On at each key press, off again after a few seconds without one.
+        """
+
+    class KeyboardBacklightMode(_KeyboardBacklightMode, metaclass=_KeyboardBacklightModeEnumTypeWrapper): ...
+    OFF: DeviceUIConfig.KeyboardBacklightMode.ValueType  # 0
+    """
+    Off, until turned on from the keyboard or the menu.
+    """
+    ON: DeviceUIConfig.KeyboardBacklightMode.ValueType  # 1
+    """
+    On while the screen is on.
+    """
+    WHILE_TYPING: DeviceUIConfig.KeyboardBacklightMode.ValueType  # 2
+    """
+    On at each key press, off again after a few seconds without one.
+    """
+
     class _GpsCoordinateFormat:
         ValueType = typing.NewType("ValueType", builtins.int)
         V: typing_extensions.TypeAlias = ValueType
@@ -405,6 +438,7 @@ class DeviceUIConfig(google.protobuf.message.Message):
     SCREEN_RGB_COLOR_FIELD_NUMBER: builtins.int
     IS_CLOCKFACE_ANALOG_FIELD_NUMBER: builtins.int
     GPS_FORMAT_FIELD_NUMBER: builtins.int
+    KEYBOARD_BACKLIGHT_FIELD_NUMBER: builtins.int
     version: builtins.int
     """
     A version integer used to invalidate saved files when we make incompatible changes.
@@ -459,6 +493,10 @@ class DeviceUIConfig(google.protobuf.message.Message):
     """
     How the GPS coordinates are formatted on the OLED screen.
     """
+    keyboard_backlight: global___DeviceUIConfig.KeyboardBacklightMode.ValueType
+    """
+    How the keyboard backlight behaves, on devices that have one.
+    """
     @property
     def node_filter(self) -> global___NodeFilter:
         """
@@ -499,9 +537,10 @@ class DeviceUIConfig(google.protobuf.message.Message):
         screen_rgb_color: builtins.int = ...,
         is_clockface_analog: builtins.bool = ...,
         gps_format: global___DeviceUIConfig.GpsCoordinateFormat.ValueType = ...,
+        keyboard_backlight: global___DeviceUIConfig.KeyboardBacklightMode.ValueType = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["map_data", b"map_data", "node_filter", b"node_filter", "node_highlight", b"node_highlight"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["alert_enabled", b"alert_enabled", "banner_enabled", b"banner_enabled", "calibration_data", b"calibration_data", "compass_mode", b"compass_mode", "gps_format", b"gps_format", "is_clockface_analog", b"is_clockface_analog", "language", b"language", "map_data", b"map_data", "node_filter", b"node_filter", "node_highlight", b"node_highlight", "pin_code", b"pin_code", "ring_tone_id", b"ring_tone_id", "screen_brightness", b"screen_brightness", "screen_lock", b"screen_lock", "screen_rgb_color", b"screen_rgb_color", "screen_timeout", b"screen_timeout", "settings_lock", b"settings_lock", "theme", b"theme", "version", b"version"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["alert_enabled", b"alert_enabled", "banner_enabled", b"banner_enabled", "calibration_data", b"calibration_data", "compass_mode", b"compass_mode", "gps_format", b"gps_format", "is_clockface_analog", b"is_clockface_analog", "keyboard_backlight", b"keyboard_backlight", "language", b"language", "map_data", b"map_data", "node_filter", b"node_filter", "node_highlight", b"node_highlight", "pin_code", b"pin_code", "ring_tone_id", b"ring_tone_id", "screen_brightness", b"screen_brightness", "screen_lock", b"screen_lock", "screen_rgb_color", b"screen_rgb_color", "screen_timeout", b"screen_timeout", "settings_lock", b"settings_lock", "theme", b"theme", "version", b"version"]) -> None: ...
 
 global___DeviceUIConfig = DeviceUIConfig
 
