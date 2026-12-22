@@ -135,14 +135,21 @@ def test_TCPInterface_reconnect():
     with patch("socket.socket") as mock_socket:
         with patch("time.sleep"):
             iface = TCPInterface(hostname="localhost", noProto=True)
-            old_socket = iface.socket
-            assert old_socket is not None
+            # The reader thread usually exits on its own when _reconnect()
+            # briefly sets self.socket = None, but that window is a race.
+            # close() deterministically joins the reader so the leak guard
+            # in conftest.py passes every time.
+            try:
+                old_socket = iface.socket
+                assert old_socket is not None
 
-            iface._reconnect()
+                iface._reconnect()
 
-            assert old_socket.close.called
-            # We expect socket class to be instantiated at least twice (init + reconnect)
-            assert mock_socket.call_count >= 2
+                assert old_socket.close.called
+                # We expect socket class to be instantiated at least twice (init + reconnect)
+                assert mock_socket.call_count >= 2
+            finally:
+                iface.close()
 
 
 @pytest.mark.unit
