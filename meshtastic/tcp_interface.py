@@ -134,9 +134,13 @@ class TCPInterface(StreamInterface):
             try:
                 self.socket.sendall(b)
             except OSError as e:
+                if self._wantExit:
+                    # A write that races with close() (for example the first heartbeat
+                    # sent by the reader thread) is expected; stay quiet.
+                    logger.debug(f"Socket send during close: {e}")
+                    return
                 logger.error(f"Socket send error, reconnecting: {e}")
-                if not self._wantExit:
-                    self._reconnect()
+                self._reconnect()
                 raise
 
     def _readBytes(self, length) -> Optional[bytes]:
