@@ -134,6 +134,7 @@ class MeshInterface:  # pylint: disable=R0902
         self.mask: Optional[int] = None  # used in gpio read and gpio watch
         self.queueStatus: Optional[mesh_pb2.QueueStatus] = None
         self.queue: collections.OrderedDict = collections.OrderedDict()
+        self._wantExit: bool = False
         self._localChannels = None
 
         # We could have just not passed in debugOut to MeshInterface, and instead told consumers to subscribe to
