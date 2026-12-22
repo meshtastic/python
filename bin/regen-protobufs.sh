@@ -51,6 +51,16 @@ $SEDCMD 's/^import "meshtastic\//import "meshtastic\/protobuf\//' "${INDIR}/"*.p
 # comments (meshtastic.GeoPoint, meshtastic.org) do not match this pattern.
 $SEDCMD 's/\(meshtastic\.([a-z][a-zA-Z0-9_]*)\)/(meshtastic.protobuf.\1)/g' "${INDIR}/"*.proto
 
+# Requalify fully-qualified type references that carry a leading dot, e.g.
+# .meshtastic.Config.DeviceConfig.Role (introduced by factory_profile.proto in
+# protobufs v2.8.4).  Like the option references above, they point at the
+# pre-rename package and protoc would reject them as "not defined".  The
+# leading dot plus an uppercase-initial symbol path matches only type
+# references: URLs in comments (meshtastic.org) and package/import statements
+# lack the leading dot, and lowercase tails (org.meshtastic.proto) never match
+# the uppercase-initial symbol.
+$SEDCMD 's/\.meshtastic\.([A-Z][a-zA-Z0-9_.]*)/.meshtastic.protobuf.\1/g' "${INDIR}/"*.proto
+
 $SEDCMD 's/^import "nanopb.proto"/import "meshtastic\/protobuf\/nanopb.proto"/' "${INDIR}/"*.proto
 
 # Inject nanopb .options constraints as inline proto field options so that
