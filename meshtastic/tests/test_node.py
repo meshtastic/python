@@ -4,6 +4,7 @@
 import base64
 import logging
 import re
+from typing import Any, List
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1147,28 +1148,77 @@ def test_writeConfig_with_no_radioConfig(capsys):
     assert err == ""
 
 
+_CONFIG_SECTIONS = [f.name for f in localonly_pb2.LocalConfig.DESCRIPTOR.fields if f.name != "version"]
+_MODULE_CONFIG_SECTIONS = [f.name for f in localonly_pb2.LocalModuleConfig.DESCRIPTOR.fields if f.name != "version"]
+
+
+def _mark_section(section: Any) -> None:
+    """Give `section` a non-default scalar so a faithful copy differs from an empty section."""
+    for field in section.DESCRIPTOR.fields:
+        current = getattr(section, field.name)
+        if isinstance(current, bool):
+            value: Any = True
+        elif field.enum_type is not None and isinstance(current, int):
+            value = field.enum_type.values[-1].number
+        elif isinstance(current, (int, float)):
+            value = 1
+        elif isinstance(current, str):
+            value = "x"
+        elif isinstance(current, bytes):
+            value = b"x"
+        else:
+            continue
+        if value:
+            setattr(section, field.name, value)
+            return
+    raise AssertionError(f"{section.DESCRIPTOR.full_name} has no scalar field to mark")
+
+
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
-def test_writeConfig_traffic_management():
-    """Test writeConfig with traffic_management module config."""
+@pytest.mark.parametrize(
+    "admin_field,source,section",
+    [("set_config", "localConfig", s) for s in _CONFIG_SECTIONS]
+    + [("set_module_config", "moduleConfig", s) for s in _MODULE_CONFIG_SECTIONS],
+)
+def test_writeConfig_sends_every_section(admin_field: str, source: str, section: str) -> None:
+    """Every section of LocalConfig/LocalModuleConfig must be writable, so `--set <section>.<field>`
+    reaches the device; a section missing from writeConfig exited with 'No valid config'.
+    The sent section must equal the edited one: sending an empty section would reset the
+    device's settings for it to defaults."""
     iface = MagicMock(autospec=SerialInterface)
     anode = Node(iface, 123, noProto=True)
-    anode.moduleConfig.traffic_management.position_min_interval_secs = 30
-    anode.moduleConfig.traffic_management.rate_limit_window_secs = 60
+    edited = getattr(getattr(anode, source), section)
+    _mark_section(edited)
 
-    sent_admin = []
+    sent_admin: List[admin_pb2.AdminMessage] = []
 
-    def capture_send(p, *args, **kwargs): # pylint: disable=W0613
+    def capture_send(p: admin_pb2.AdminMessage, *args: Any, **kwargs: Any) -> None: # pylint: disable=W0613
         sent_admin.append(p)
 
     with patch.object(anode, "_sendAdmin", side_effect=capture_send):
-        anode.writeConfig("traffic_management")
+        anode.writeConfig(section)
 
     assert len(sent_admin) == 1
-    assert sent_admin[0].HasField("set_module_config")
-    assert sent_admin[0].set_module_config.HasField("traffic_management")
-    assert sent_admin[0].set_module_config.traffic_management.position_min_interval_secs == 30
-    assert sent_admin[0].set_module_config.traffic_management.rate_limit_window_secs == 60
+    assert sent_admin[0].WhichOneof("payload_variant") == admin_field
+    sent = getattr(sent_admin[0], admin_field)
+    assert sent.WhichOneof("payload_variant") == section
+    assert getattr(sent, section) == edited
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["version", "sessionkey", "device_ui"])
+def test_writeConfig_rejects_non_section(name: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """`version` is in LocalConfig/LocalModuleConfig but not in the admin set_config/set_module_config
+    oneofs; `sessionkey` and `device_ui` are in set_config but not stored in LocalConfig.
+    Neither kind is a writable section."""
+    anode = Node("foo", "bar", noProto=True)
+
+    with pytest.raises(SystemExit) as pytest_wrapped_e:
+        anode.writeConfig(name)
+    assert pytest_wrapped_e.value.code == 1
+    out, _ = capsys.readouterr()
+    assert re.search(rf"Error: No valid config with name {name}", out)
 
 
 # TODO
