@@ -139,10 +139,17 @@ class StreamInterface(MeshInterface):
     def close(self) -> None:
         """Close a connection to the device"""
         logger.debug("Closing stream")
-        MeshInterface.close(self)
+        # Stop any TX queue wait before the disconnect message is sent, but
+        # leave _wantExit clear so the reader thread keeps the stream open
+        # until the disconnect write and flush finish.
+        self._stopQueue = True
+        try:
+            MeshInterface.close(self)
+        finally:
+            # Now stop the reader thread; its _disconnected() closes the stream.
+            self._wantExit = True
         # pyserial cancel_read doesn't seem to work, therefore we ask the
         # reader thread to close things for us
-        self._wantExit = True
         if self._rxThread != threading.current_thread():
             try:
                 self._rxThread.join()  # wait for it to exit
