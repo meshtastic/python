@@ -135,6 +135,7 @@ class MeshInterface:  # pylint: disable=R0902
         self.queueStatus: Optional[mesh_pb2.QueueStatus] = None
         self.queue: collections.OrderedDict = collections.OrderedDict()
         self._wantExit: bool = False
+        self._stopQueue: bool = False
         self._localChannels = None
 
         # We could have just not passed in debugOut to MeshInterface, and instead told consumers to subscribe to
@@ -1261,12 +1262,16 @@ class MeshInterface:  # pylint: disable=R0902
 
             resentQueue = collections.OrderedDict()
 
-            while self.queue and not self._wantExit:
+            while self.queue and not self._wantExit and not self._stopQueue:
                 # logger.warn("queue: " + " ".join(f'{k:08x}' for k in self.queue))
-                while not self._queueHasFreeSpace() and not self._wantExit:
+                while (
+                    not self._queueHasFreeSpace()
+                    and not self._wantExit
+                    and not self._stopQueue
+                ):
                     logger.debug("Waiting for free space in TX Queue")
                     time.sleep(0.5)
-                if self._wantExit:
+                if self._wantExit or self._stopQueue:
                     break
                 try:
                     toResend = self.queue.popitem(last=False)
