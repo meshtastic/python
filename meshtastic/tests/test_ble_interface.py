@@ -237,6 +237,54 @@ def test_ble_client_timeout_covers_lock_wait_and_operation() -> None:
 
 
 @pytest.mark.unit
+def test_ble_client_close_fails_running_and_waiting_operations() -> None:
+    """close() must not strand callers: the loop it stops is what would have completed their operations."""
+    client = BLEClient()
+    running = threading.Event()
+    waiting = threading.Event()
+    errors = {}
+
+    async def hung_op() -> None:
+        running.set()
+        await asyncio.sleep(60)  # never completes within the test
+
+    async def never_started() -> None:
+        errors["waiter ran"] = True
+
+    def call(name, op) -> None:
+        try:
+            client.async_await(op())
+        except Exception as e:  # pylint: disable=broad-except
+            errors[name] = e
+
+    runner = threading.Thread(target=call, args=("runner", hung_op), daemon=True)
+    waiter = threading.Thread(target=call, args=("waiter", never_started), daemon=True)
+    runner.start()
+    assert running.wait(timeout=5)
+
+    real_lock = client._gatt_lock
+    lock = MagicMock(wraps=real_lock)
+
+    def acquire(**kwargs) -> bool:
+        waiting.set()
+        return real_lock.acquire(**kwargs)  # pylint: disable=consider-using-with
+
+    lock.acquire.side_effect = acquire
+    with patch.object(client, "_gatt_lock", lock):
+        waiter.start()
+        assert waiting.wait(timeout=5)
+        client.close()
+        runner.join(timeout=5)
+        waiter.join(timeout=5)
+
+    assert not runner.is_alive(), "the running operation's caller is still blocked"
+    assert not waiter.is_alive(), "the waiting caller is still blocked"
+    assert set(errors) == {"runner", "waiter"}
+    for error in errors.values():
+        assert isinstance(error, BleakError) and "Not connected" in str(error)
+
+
+@pytest.mark.unit
 def test_ble_close_reaches_disconnect_while_an_operation_hangs() -> None:
     """With another GATT operation stuck holding the lock, close() must still get to the transport
     disconnect: the disconnect message write gives up after CLOSE_WRITE_TIMEOUT instead of waiting."""
