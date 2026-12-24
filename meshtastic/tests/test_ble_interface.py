@@ -2,7 +2,6 @@
 
 import asyncio
 import threading
-import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -206,28 +205,35 @@ def test_ble_client_disconnect_does_not_wait_for_a_hung_operation() -> None:
 
 @pytest.mark.unit
 def test_ble_client_timeout_covers_lock_wait_and_operation() -> None:
-    """timeout is one budget: time spent waiting for the lock comes out of the operation's wait."""
+    """timeout is one budget: time spent waiting for the lock comes out of the operation's wait.
+
+    The clock, lock and future are doubles, so the lock wait is exactly 0.4s whatever the thread scheduling."""
     client = BLEClient()
+    now = 100.0
 
-    async def hung_op() -> None:
-        await asyncio.sleep(60)  # never completes within the test
+    def acquire(timeout: float) -> bool:
+        nonlocal now
+        assert timeout == pytest.approx(0.5)
+        now += 0.4  # another operation held the lock this long
+        return True
 
-    def hold_lock() -> None:
-        with client._gatt_lock:
-            time.sleep(0.4)
+    lock = MagicMock()
+    lock.acquire.side_effect = acquire
+    future = MagicMock()
+    future.result.side_effect = TimeoutError
 
     try:
-        holder = threading.Thread(target=hold_lock, daemon=True)
-        holder.start()
-        time.sleep(0.05)  # let the holder take the lock
-        start = time.monotonic()
-        with pytest.raises(TimeoutError):
-            client.async_await(hung_op(), timeout=0.5)
-        elapsed = time.monotonic() - start
-        holder.join(timeout=5)
+        with patch("meshtastic.ble_interface.time", MagicMock(monotonic=lambda: now)), \
+             patch.object(client, "_gatt_lock", lock), \
+             patch.object(client, "async_run", return_value=future):
+            with pytest.raises(TimeoutError):
+                client.async_await(MagicMock(), timeout=0.5)
     finally:
         client.close()
-    assert elapsed < 0.8, f"lock wait and operation each got the full timeout ({elapsed:.2f}s)"
+
+    future.result.assert_called_once_with(pytest.approx(0.1))
+    future.cancel.assert_called_once_with()
+    lock.release.assert_called_once_with()
 
 
 @pytest.mark.unit
