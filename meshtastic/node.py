@@ -1095,7 +1095,11 @@ class Node:
                 continue
             # Wait on this packet's own reply, not the interface's shared ACK flags
             reply = SimpleNamespace(reason=None)
-            self._sendAdmin(p, onResponse=lambda packet, r=reply: setattr(r, "reason", packet["decoded"]["routing"]["errorReason"]))
+            self._sendAdmin(
+                p,
+                onResponse=lambda packet, r=reply: setattr(r, "reason", packet["decoded"]["routing"]["errorReason"]),
+                onResponseAckPermitted=True,
+            )
             if not self.iface._timeout.waitForSet(reply, attrs=("reason",)):
                 print(f"{sensor}: no response")
                 ok = False
@@ -1151,6 +1155,7 @@ class Node:
         wantResponse: bool=True,
         onResponse=None,
         adminIndex: int=0,
+        onResponseAckPermitted: bool=False,
     ):
         """Send an admin message to the specified node (or the local node if destNodeNum is zero)"""
 
@@ -1174,6 +1179,7 @@ class Node:
                 wantAck=True,
                 wantResponse=wantResponse,
                 onResponse=onResponse,
+                onResponseAckPermitted=onResponseAckPermitted,
                 channelIndex=adminIndex,
                 pkiEncrypted=True,
             )
