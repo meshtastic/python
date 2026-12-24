@@ -1092,14 +1092,12 @@ class Node:
             logger.info(f"Sending sensor config: {message_to_json(p.sensor_config)}")
             # Wait on this packet's own reply, not the interface's shared ACK flags. The local node needs the wait too:
             # closing right after the write can drop the packet before the node reads it.
-            reply = SimpleNamespace(reason=None)
-            self._sendAdmin(
-                p,
-                onResponse=lambda packet, r=reply: setattr(r, "reason", packet["decoded"].get("routing", {}).get("errorReason", "NONE")),
-                onResponseAckPermitted=True,
-            )
+            reply = SimpleNamespace(reason=None, implicit=False)
+            self._sendAdmin(p, onResponse=lambda packet, r=reply: self._sensorReply(r, packet), onResponseAckPermitted=True)
+            if self.noProto:
+                continue
             if not self.iface._timeout.waitForSet(reply, attrs=("reason",)):
-                print(f"{sensor}: no response")
+                print(f"{sensor}: {'sent, but no reply from the node' if reply.implicit else 'no response'}")
                 ok = False
             elif reply.reason != "NONE":
                 print(f"{sensor}: NAK, error reason: {reply.reason}")
@@ -1107,6 +1105,18 @@ class Node:
             else:
                 print(f"{sensor}: ACK")
         return ok
+
+    def _sensorReply(self, reply: SimpleNamespace, packet: dict):
+        """Record a sensor command's reply; a remote command waits past the local radio's implicit ACK"""
+        decoded = packet["decoded"]
+        reason = decoded.get("routing", {}).get("errorReason", "NONE")
+        if reason == "NONE" and self != self.iface.localNode and packet.get("from") == self.iface.localNode.nodeNum:
+            reply.implicit = True
+            self.iface._addResponseHandler(
+                decoded["requestId"], lambda nextPacket: self._sensorReply(reply, nextPacket), ackPermitted=True
+            )
+            return
+        reply.reason = reason
 
     def onAckNak(self, p):
         """Informative handler for ACK/NAK responses"""

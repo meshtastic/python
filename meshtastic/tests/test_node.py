@@ -287,6 +287,23 @@ def test_sensorConfig_one_message_per_sensor():
 
 
 @pytest.mark.unit
+def test_sensorConfig_remote_waits_past_implicit_ack():
+    """Test a remote command's result is the remote node's reply, not the local radio's implicit ACK"""
+    iface = MagicMock(autospec=MeshInterface)
+    iface._timeout = Timeout(maxSecs=1)
+    iface.localNode.nodeNum = 1
+    handlers = {}
+    iface._addResponseHandler.side_effect = lambda requestId, callback, ackPermitted: handlers.update({requestId: callback})
+    anode = Node(iface, 1234567890)
+
+    def reply(_p, onResponse, **_kwargs):
+        onResponse({"from": 1, "decoded": {"requestId": 42, "routing": {"errorReason": "NONE"}}})
+        handlers.pop(42)({"from": 1234567890, "decoded": {"requestId": 42, "routing": {"errorReason": "BAD_REQUEST"}}})
+    with patch.object(anode, "_sendAdmin", side_effect=reply):
+        assert not anode.sensorConfig([("ds248x_config.main_temperature_channel", "2")])
+
+
+@pytest.mark.unit
 def test_sensorValue_applies_field_metadata_limits():
     """Test the min/max from a field's field_metadata bound the value (hop_limit is 0-7)"""
     hop_limit = config_pb2.Config.LoRaConfig.DESCRIPTOR.fields_by_name["hop_limit"]
@@ -300,7 +317,7 @@ def test_sensorConfig_remote_nak_fails():
     """Test sensorConfig() reports a NAK from a remote node even when a later sensor is ACKed"""
     iface = MagicMock(autospec=MeshInterface)
     iface._timeout = Timeout(maxSecs=1)
-    anode = Node(iface, 1234567890, noProto=True)
+    anode = Node(iface, 1234567890)
     replies = iter(["NO_RESPONSE", "NONE"])
     def reply(_p, onResponse, onResponseAckPermitted):
         assert onResponseAckPermitted
