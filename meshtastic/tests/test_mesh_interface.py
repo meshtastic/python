@@ -1,5 +1,6 @@
 """Meshtastic unit tests for mesh_interface.py"""
 
+import copy
 import logging
 import re
 from unittest.mock import MagicMock, patch
@@ -7,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from hypothesis import given, strategies as st
 
-from ..protobuf import mesh_pb2, config_pb2
+from ..protobuf import mesh_pb2, config_pb2, portnums_pb2
 from .. import BROADCAST_ADDR, LOCAL_ADDR
 from ..mesh_interface import MeshInterface, _timeago
 from ..node import Node
@@ -20,7 +21,7 @@ except ImportError:
 
 # TODO
 # from ..config import Config
-from ..util import Timeout
+from ..util import Timeout, convert_mac_addr
 
 
 @pytest.mark.unit
@@ -69,6 +70,70 @@ def test_MeshInterface(capsys):
     assert re.search(r"Channels", out, re.MULTILINE)
     assert re.search(r"Primary channel URL", out, re.MULTILINE)
     assert err == ""
+
+
+def _show_info_while_receiving(receive):
+    """Call showInfo() on an interface with one node, and receive() in the middle of it"""
+    node = {"num": 2, "user": {"id": "!00000002", "macaddr": "RBeTiPgc"}}
+
+    def convert_while_receiving(val):
+        receive(iface)
+        return convert_mac_addr(val)
+
+    with (
+        MeshInterface(noProto=True) as iface,
+        patch("meshtastic.mesh_interface.publishingThread"),
+        patch("meshtastic.mesh_interface.convert_mac_addr", side_effect=convert_while_receiving) as convert,
+    ):
+        iface.nodes = {"!00000002": node}
+        iface.nodesByNum = {2: node}
+        info = iface.showInfo()
+    convert.assert_called_once()
+    return iface, info
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_showInfo_packet_received_meanwhile():
+    """Test that a packet from a listed node does not break showInfo(), and that its payload is kept"""
+    def receive(iface):
+        packet = mesh_pb2.MeshPacket(to=0xFFFFFFFF, id=7)
+        setattr(packet, "from", 2)
+        packet.decoded.portnum = portnums_pb2.PortNum.TEXT_MESSAGE_APP
+        packet.decoded.payload = b"hi"
+        iface._handlePacketFromRadio(packet)
+
+    iface, info = _show_info_while_receiving(receive)
+    assert "!00000002" in info
+    assert iface.nodes["!00000002"]["lastReceived"]["decoded"]["payload"] == b"hi"
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_showInfo_new_node_meanwhile():
+    """Test that a node the radio reports for the first time does not break showInfo()"""
+    def receive(iface):
+        from_radio = mesh_pb2.FromRadio()
+        from_radio.node_info.num = 3
+        from_radio.node_info.user.id = "!00000003"
+        iface._handleFromRadio(from_radio.SerializeToString())
+
+    iface, info = _show_info_while_receiving(receive)
+    assert "!00000002" in info
+    assert "!00000003" in iface.nodes
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_showInfo_does_not_change_the_nodes(iface_with_nodes):
+    """Test that showInfo() leaves out the payload and formats the MAC address only in its output"""
+    iface = iface_with_nodes
+    iface.nodes["!9388f81c"]["lastReceived"] = {"decoded": {"payload": b"hi"}, "id": 7}
+    before = copy.deepcopy(iface.nodes)
+    info = iface.showInfo()
+    assert "44:17:93:88:f8:1c" in info
+    assert "payload" not in info
+    assert iface.nodes == before
 
 
 @pytest.mark.unit

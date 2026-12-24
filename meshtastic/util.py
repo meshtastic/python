@@ -354,17 +354,18 @@ def support_info() -> None:
 
 
 def remove_keys_from_dict(keys: Union[Tuple, List, Set], adict: Dict) -> Dict:
-    """Return a dictionary without some keys in it.
-    Will removed nested keys.
+    """Return a copy of a dictionary without some keys in it.
+    Will also remove nested keys. Nested dictionaries are copied too, other values are not.
     """
+    adict = adict.copy()
     for key in keys:
         try:
             del adict[key]
         except KeyError:
             pass
-    for val in adict.values():
+    for key, val in adict.items():
         if isinstance(val, dict):
-            remove_keys_from_dict(keys, val)
+            adict[key] = remove_keys_from_dict(keys, val)
     return adict
 
 def channel_hash(data: bytes) -> int:

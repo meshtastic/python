@@ -206,7 +206,8 @@ class MeshInterface:  # pylint: disable=R0902
         mesh = "\n\nNodes in mesh: "
         nodes = {}
         if self.nodes:
-            for n in self.nodes.values():
+            # packets received meanwhile change the nodes, so work on a copy
+            for n in list(self.nodes.values()):
                 # when the TBeam is first booted, it sometimes shows the raw data
                 # so, we will just remove any raw keys
                 keys_to_remove = ("raw", "decoded", "payload")

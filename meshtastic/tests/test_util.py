@@ -240,6 +240,7 @@ def test_remove_keys_from_dict_nested():
     adict = {"a": {"b": 1}, "b": 2, "c": 3}
     exp = {"a": {}, "c": 3}
     assert remove_keys_from_dict(keys, adict) == exp
+    assert adict == {"a": {"b": 1}, "b": 2, "c": 3}  # not changed itself
 
 
 @pytest.mark.unit
