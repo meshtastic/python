@@ -508,6 +508,14 @@ def onConnected(interface):
             waitForAckNak = True
             interface.getNode(args.dest, False, **getNode_kwargs).reboot()
 
+        if args.sensor_config:
+            closeNow = True
+            waitForAckNak = True
+            try:
+                interface.getNode(args.dest, False, **getNode_kwargs).sensorConfig(args.sensor_config)
+            except ValueError as ex:
+                meshtastic.util.our_exit(f"ERROR: {ex}", 1)
+
         if args.reboot_ota:
             closeNow = True
             waitForAckNak = True
@@ -2338,6 +2346,15 @@ def addRemoteAdminArgs(parser: argparse.ArgumentParser) -> argparse.ArgumentPars
 
     group.add_argument(
         "--reboot", help="Tell the destination node to reboot", action="store_true"
+    )
+
+    group.add_argument(
+        "--sensor-config",
+        help="Send a command to a sensor on the destination node, for example 'scd4x_config.set_asc true'. "
+        "Repeat for several fields; each sensor gets its own message.",
+        nargs=2,
+        action="append",
+        metavar=("FIELD", "VALUE"),
     )
 
     group.add_argument(

@@ -271,6 +271,35 @@ def test_shutdown(caplog):
 
 
 @pytest.mark.unit
+def test_sensorConfig_one_message_per_sensor():
+    """Test sensorConfig() converts values by field type and sends each sensor its own message"""
+    iface = MagicMock(autospec=MeshInterface)
+    anode = Node(iface, 1234567890, noProto=True)
+    with patch.object(anode, "_sendAdmin") as mock_send_admin:
+        anode.sensorConfig([("scd4x_config.set_asc", "false"), ("scd4x_config.setTargetCo2Conc", "420"),
+                            ("sen5x_config.set_temperature", "1.5")])
+    sent = [c.args[0].sensor_config for c in mock_send_admin.call_args_list]
+    assert len(sent) == 2
+    assert sent[0].scd4x_config.HasField("set_asc") and not sent[0].scd4x_config.set_asc
+    assert sent[0].scd4x_config.set_target_co2_conc == 420
+    assert not sent[0].HasField("sen5x_config")
+    assert sent[1].sen5x_config.set_temperature == 1.5
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("setting", [("scd4x_config.nope", "1"), ("scd4x_config", "1"), ("scd4x_config.set_asc", "maybe"),
+                                     ("scd4x_config.set_altitude", "-5")])
+def test_sensorConfig_rejects_bad_settings(setting):
+    """Test sensorConfig() sends nothing for an unknown field or a value that doesn't fit"""
+    iface = MagicMock(autospec=MeshInterface)
+    anode = Node(iface, 1234567890, noProto=True)
+    with patch.object(anode, "_sendAdmin") as mock_send_admin:
+        with pytest.raises(ValueError):
+            anode.sensorConfig([setting])
+    mock_send_admin.assert_not_called()
+
+
+@pytest.mark.unit
 def test_factoryReset_config_uses_int_field():
     """Test factoryReset(config) sets int32 protobuf field with an int value."""
     iface = MagicMock(autospec=MeshInterface)

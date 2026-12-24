@@ -5,7 +5,9 @@ import base64
 import logging
 import time
 
-from typing import Optional, Union, List
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+
+from google.protobuf.descriptor import Descriptor, FieldDescriptor
 
 from meshtastic.protobuf import admin_pb2, apponly_pb2, channel_pb2, config_pb2, localonly_pb2, mesh_pb2, portnums_pb2
 from meshtastic.util import (
@@ -1060,6 +1062,41 @@ class Node:
         else:
             self._requestChannel(index + 1)
 
+    def sensorConfig(self, settings: Iterable[Tuple[str, Any]]):
+        """Send sensor commands such as ("scd4x_config.set_asc", "true"), one admin message per sensor.
+
+        Field paths and value types come from the SensorConfig protobuf, so new sensors and fields need no change here.
+        Raises ValueError on an unknown field or a value that doesn't fit the field.
+        """
+        perSensor: Dict[str, admin_pb2.AdminMessage] = {}
+        for path, raw in settings:
+            names = path.split(".")
+            if names[0] == "sensor_config":
+                names = names[1:]
+            if len(names) < 2:
+                raise ValueError(f"Unknown sensor setting {path}. Choices: {', '.join(sensorConfigFields())}")
+            p = perSensor.setdefault(camel_to_snake(names[0]), admin_pb2.AdminMessage())
+            msg = p.sensor_config
+            for i, name in enumerate(names):
+                field = _sensorField(msg.DESCRIPTOR, name)
+                if field is None or (field.message_type is None) != (i == len(names) - 1):
+                    raise ValueError(f"Unknown sensor setting {path}. Choices: {', '.join(sensorConfigFields())}")
+                if field.message_type is not None:
+                    msg = getattr(msg, field.name)
+            try:
+                setattr(msg, field.name, _sensorValue(field, raw))
+            except (TypeError, ValueError) as ex:
+                raise ValueError(f"Invalid value {raw!r} for sensor setting {path}: {ex}") from ex
+
+        # The node hands a sensor_config to the first sensor that claims it, so each sensor gets its own message
+        onResponse = None if self == self.iface.localNode else self.onAckNak
+        self.ensureSessionKey()
+        for i, p in enumerate(perSensor.values()):
+            if i > 0 and onResponse:
+                self.iface.waitForAckNak()
+            logger.info(f"Sending sensor config: {message_to_json(p.sensor_config)}")
+            self._sendAdmin(p, onResponse=onResponse)
+
     def onAckNak(self, p):
         """Informative handler for ACK/NAK responses"""
         if p["decoded"]["routing"]["errorReason"] != "NONE":
@@ -1159,3 +1196,43 @@ class Node:
                     "hash": hash_val,
                 })
         return result
+
+
+def _sensorField(descriptor: Descriptor, name: str) -> Optional[FieldDescriptor]:
+    """Field by protobuf, JSON or camelCase name"""
+    return descriptor.fields_by_name.get(camel_to_snake(name)) or next(
+        (f for f in descriptor.fields if f.json_name == name), None
+    )
+
+
+def _sensorValue(field: FieldDescriptor, raw: Any) -> Any:
+    """Convert a CLI string to the field's type"""
+    if not isinstance(raw, str):
+        return raw
+    if field.type == FieldDescriptor.TYPE_BOOL:
+        if raw.lower() in {"t", "true", "yes", "1"}:
+            return True
+        if raw.lower() in {"f", "false", "no", "0"}:
+            return False
+        raise ValueError("expected true or false")
+    if field.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE):
+        return float(raw)
+    if field.enum_type is not None:
+        value = field.enum_type.values_by_name.get(raw.upper())
+        if value is None:
+            raise ValueError(f"expected one of {', '.join(v.name for v in field.enum_type.values)}")
+        return value.number
+    if field.type == FieldDescriptor.TYPE_STRING:
+        return raw
+    return int(raw)
+
+
+def sensorConfigFields(descriptor: Descriptor = admin_pb2.SensorConfig.DESCRIPTOR, prefix: str = "") -> List[str]:
+    """Every settable sensor field, as dotted paths"""
+    fields: List[str] = []
+    for f in descriptor.fields:
+        if f.message_type is not None:
+            fields.extend(sensorConfigFields(f.message_type, f"{prefix}{f.name}."))
+        else:
+            fields.append(f"{prefix}{f.name}")
+    return fields
