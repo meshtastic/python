@@ -1069,7 +1069,7 @@ class Node:
 
         Field paths and value types come from the SensorConfig protobuf, so new sensors and fields need no change here.
         Raises ValueError on an unknown field or a value that doesn't fit the field.
-        Returns False if a remote node rejected a command or didn't answer.
+        Returns False if the node rejected a command or didn't answer.
         """
         perSensor: Dict[str, admin_pb2.AdminMessage] = {}
         for path, raw in settings:
@@ -1090,14 +1090,12 @@ class Node:
         ok = True
         for sensor, p in perSensor.items():
             logger.info(f"Sending sensor config: {message_to_json(p.sensor_config)}")
-            if self == self.iface.localNode:
-                self._sendAdmin(p)
-                continue
-            # Wait on this packet's own reply, not the interface's shared ACK flags
+            # Wait on this packet's own reply, not the interface's shared ACK flags. The local node needs the wait too:
+            # closing right after the write can drop the packet before the node reads it.
             reply = SimpleNamespace(reason=None)
             self._sendAdmin(
                 p,
-                onResponse=lambda packet, r=reply: setattr(r, "reason", packet["decoded"]["routing"]["errorReason"]),
+                onResponse=lambda packet, r=reply: setattr(r, "reason", packet["decoded"].get("routing", {}).get("errorReason", "NONE")),
                 onResponseAckPermitted=True,
             )
             if not self.iface._timeout.waitForSet(reply, attrs=("reason",)):
