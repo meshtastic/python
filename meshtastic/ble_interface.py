@@ -7,8 +7,9 @@ import struct
 import sys
 import time
 import io
+from concurrent.futures import CancelledError, Future
 from threading import Thread, Event, Lock
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Set
 
 import google.protobuf
 from bleak import BleakClient, BleakScanner, BLEDevice
@@ -298,6 +299,11 @@ class BLEClient:
         # timer and the caller's thread all issue operations, and on macOS (CoreBluetooth) an operation started while
         # another is in flight may never complete, leaving its thread blocked forever.
         self._gatt_lock = Lock()
+        # Operations submitted to the event loop, so close() can end them. _state_lock makes "not closed, so submit"
+        # atomic with close(), and is only ever held briefly.
+        self._state_lock = Lock()
+        self._closed = False
+        self._inflight: Set[Future] = set()
         self._eventLoop = asyncio.new_event_loop()
         self._eventThread = Thread(
             target=self._run_event_loop, name="BLEClient", daemon=True
@@ -338,7 +344,16 @@ class BLEClient:
     def start_notify(self, *args, **kwargs):  # pylint: disable=C0116
         self.async_await(self.bleak_client.start_notify(*args, **kwargs))
 
-    def close(self):  # pylint: disable=C0116
+    def close(self):
+        """Stop the event loop, first failing any operation still running or waiting for the GATT lock.
+
+        Once the loop stops nothing would complete them, so their threads would block forever: cancelling the
+        running one makes it release the lock, and each waiter then finds the client closed."""
+        with self._state_lock:
+            self._closed = True
+            inflight = list(self._inflight)
+        for future in inflight:
+            future.cancel()
         self.async_run(self._stop_event_loop())
         self._eventThread.join()
 
@@ -364,7 +379,7 @@ class BLEClient:
             coro.close()  # never scheduled
             raise TimeoutError("timed out waiting for another BLE operation to finish")
         try:
-            future = self.async_run(coro)
+            future = self._submit(coro)
             # On macOS without debug logging, callbacks may not be delivered
             # unless we trigger some I/O. This is a known quirk of CoreBluetooth.
             sys.stdout.flush()
@@ -375,11 +390,28 @@ class BLEClient:
                 # with a timeout is close(), which disconnects next and so ends that request.
                 future.cancel()
                 raise
+            except CancelledError as e:
+                if self._closed:
+                    raise BleakError("Not connected: BLE client closed") from e
+                raise
+            finally:
+                with self._state_lock:
+                    self._inflight.discard(future)
         finally:
             if serialize:
                 self._gatt_lock.release()
         logger.debug("async_await: complete")
         return result
+
+    def _submit(self, coro) -> Future:
+        """Start an operation on the event loop, unless the client is closed."""
+        with self._state_lock:
+            if self._closed:
+                coro.close()  # never scheduled
+                raise BleakError("Not connected: BLE client closed")
+            future = self.async_run(coro)
+            self._inflight.add(future)
+            return future
 
     def async_run(self, coro):  # pylint: disable=C0116
         return asyncio.run_coroutine_threadsafe(coro, self._eventLoop)
