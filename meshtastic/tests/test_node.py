@@ -302,7 +302,9 @@ def test_sensorConfig_remote_nak_fails():
     iface._timeout = Timeout(maxSecs=1)
     anode = Node(iface, 1234567890, noProto=True)
     replies = iter(["NO_RESPONSE", "NONE"])
-    with patch.object(anode, "_sendAdmin", side_effect=lambda p, onResponse: onResponse({"decoded": {"routing": {"errorReason": next(replies)}}})) as mock_send_admin:
+    def reply(_p, onResponse):
+        onResponse({"decoded": {"routing": {"errorReason": next(replies)}}})
+    with patch.object(anode, "_sendAdmin", side_effect=reply) as mock_send_admin:
         assert not anode.sensorConfig([("scd4x_config.factory_reset", "true"), ("sen5x_config.start_fan_cleaning", "true")])
     assert mock_send_admin.call_count == 2
 

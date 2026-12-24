@@ -1077,15 +1077,9 @@ class Node:
             if names[0] == "sensor_config":
                 names = names[1:]
             if len(names) < 2:
-                raise ValueError(f"Unknown sensor setting {path}. Choices: {', '.join(sensorConfigFields())}")
+                raise _unknownSensorSetting(path)
             p = perSensor.setdefault(camel_to_snake(names[0]), admin_pb2.AdminMessage())
-            msg = p.sensor_config
-            for i, name in enumerate(names):
-                field = _sensorField(msg.DESCRIPTOR, name)
-                if field is None or (field.message_type is None) != (i == len(names) - 1):
-                    raise ValueError(f"Unknown sensor setting {path}. Choices: {', '.join(sensorConfigFields())}")
-                if field.message_type is not None:
-                    msg = getattr(msg, field.name)
+            msg, field = _sensorLeaf(p.sensor_config, names, path)
             try:
                 setattr(msg, field.name, _sensorValue(field, raw))
             except (TypeError, ValueError) as ex:
@@ -1234,29 +1228,46 @@ def _sensorValue(field: FieldDescriptor, raw: Any) -> Any:
 
 def _sensorConvert(field: FieldDescriptor, raw: Any) -> Any:
     """Convert a CLI string to the field's type"""
+    value = raw
+    if isinstance(raw, str):
+        if field.type == FieldDescriptor.TYPE_BOOL:
+            if raw.lower() not in _BOOL_WORDS:
+                raise ValueError("expected true or false")
+            value = _BOOL_WORDS[raw.lower()]
+        elif field.enum_type is not None:
+            enumValue = field.enum_type.values_by_name.get(raw.upper())
+            if enumValue is None:
+                raise ValueError(f"expected one of {', '.join(v.name for v in field.enum_type.values)}")
+            value = enumValue.number
+        elif field.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE):
+            value = float(raw)
+        elif field.type != FieldDescriptor.TYPE_STRING:
+            value = int(raw)
     if field.type == FieldDescriptor.TYPE_FLOAT:
-        value = float(raw)
+        value = float(value)
         if math.isfinite(value) and abs(value) > 3.4028234663852886e38:
             raise ValueError("out of float range")
-        return value
-    if not isinstance(raw, str):
-        return raw
-    if field.type == FieldDescriptor.TYPE_BOOL:
-        if raw.lower() in {"t", "true", "yes", "1"}:
-            return True
-        if raw.lower() in {"f", "false", "no", "0"}:
-            return False
-        raise ValueError("expected true or false")
-    if field.type == FieldDescriptor.TYPE_DOUBLE:
-        return float(raw)
-    if field.enum_type is not None:
-        value = field.enum_type.values_by_name.get(raw.upper())
-        if value is None:
-            raise ValueError(f"expected one of {', '.join(v.name for v in field.enum_type.values)}")
-        return value.number
-    if field.type == FieldDescriptor.TYPE_STRING:
-        return raw
-    return int(raw)
+    return value
+
+
+_BOOL_WORDS = {"t": True, "true": True, "yes": True, "1": True, "f": False, "false": False, "no": False, "0": False}
+
+
+def _sensorLeaf(msg: Any, names: List[str], path: str) -> Tuple[Any, FieldDescriptor]:
+    """The message holding the field a dotted sensor setting names, and that field"""
+    for name in names[:-1]:
+        parent = _sensorField(msg.DESCRIPTOR, name)
+        if parent is None or parent.message_type is None:
+            raise _unknownSensorSetting(path)
+        msg = getattr(msg, parent.name)
+    field = _sensorField(msg.DESCRIPTOR, names[-1])
+    if field is None or field.message_type is not None:
+        raise _unknownSensorSetting(path)
+    return msg, field
+
+
+def _unknownSensorSetting(path: str) -> ValueError:
+    return ValueError(f"Unknown sensor setting {path}. Choices: {', '.join(sensorConfigFields())}")
 
 
 def sensorConfigFields(descriptor: Descriptor = admin_pb2.SensorConfig.DESCRIPTOR, prefix: str = "") -> List[str]:
