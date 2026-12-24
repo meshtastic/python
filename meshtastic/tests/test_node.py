@@ -14,7 +14,7 @@ from ..protobuf.channel_pb2 import Channel # pylint: disable=E0611
 from ..node import Node
 from ..serial_interface import SerialInterface
 from ..mesh_interface import MeshInterface
-from ..util import to_node_num
+from ..util import Timeout, to_node_num
 
 # from ..config_pb2 import Config
 # from ..cannedmessages_pb2 import (CannedMessagePluginMessagePart1, CannedMessagePluginMessagePart2,
@@ -287,8 +287,20 @@ def test_sensorConfig_one_message_per_sensor():
 
 
 @pytest.mark.unit
+def test_sensorConfig_remote_nak_fails():
+    """Test sensorConfig() reports a NAK from a remote node even when a later sensor is ACKed"""
+    iface = MagicMock(autospec=MeshInterface)
+    iface._timeout = Timeout(maxSecs=1)
+    anode = Node(iface, 1234567890, noProto=True)
+    replies = iter(["NO_RESPONSE", "NONE"])
+    with patch.object(anode, "_sendAdmin", side_effect=lambda p, onResponse: onResponse({"decoded": {"routing": {"errorReason": next(replies)}}})) as mock_send_admin:
+        assert not anode.sensorConfig([("scd4x_config.factory_reset", "true"), ("sen5x_config.start_fan_cleaning", "true")])
+    assert mock_send_admin.call_count == 2
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("setting", [("scd4x_config.nope", "1"), ("scd4x_config", "1"), ("scd4x_config.set_asc", "maybe"),
-                                     ("scd4x_config.set_altitude", "-5")])
+                                     ("scd4x_config.set_altitude", "-5"), ("sen5x_config.set_temperature", "1e39")])
 def test_sensorConfig_rejects_bad_settings(setting):
     """Test sensorConfig() sends nothing for an unknown field or a value that doesn't fit"""
     iface = MagicMock(autospec=MeshInterface)

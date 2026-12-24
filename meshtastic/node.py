@@ -3,8 +3,10 @@
 
 import base64
 import logging
+import math
 import time
 
+from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
@@ -1067,6 +1069,7 @@ class Node:
 
         Field paths and value types come from the SensorConfig protobuf, so new sensors and fields need no change here.
         Raises ValueError on an unknown field or a value that doesn't fit the field.
+        Returns False if a remote node rejected a command or didn't answer.
         """
         perSensor: Dict[str, admin_pb2.AdminMessage] = {}
         for path, raw in settings:
@@ -1089,13 +1092,25 @@ class Node:
                 raise ValueError(f"Invalid value {raw!r} for sensor setting {path}: {ex}") from ex
 
         # The node hands a sensor_config to the first sensor that claims it, so each sensor gets its own message
-        onResponse = None if self == self.iface.localNode else self.onAckNak
         self.ensureSessionKey()
-        for i, p in enumerate(perSensor.values()):
-            if i > 0 and onResponse:
-                self.iface.waitForAckNak()
+        ok = True
+        for sensor, p in perSensor.items():
             logger.info(f"Sending sensor config: {message_to_json(p.sensor_config)}")
-            self._sendAdmin(p, onResponse=onResponse)
+            if self == self.iface.localNode:
+                self._sendAdmin(p)
+                continue
+            # Wait on this packet's own reply, not the interface's shared ACK flags
+            reply = SimpleNamespace(reason=None)
+            self._sendAdmin(p, onResponse=lambda packet, r=reply: setattr(r, "reason", packet["decoded"]["routing"]["errorReason"]))
+            if not self.iface._timeout.waitForSet(reply, attrs=("reason",)):
+                print(f"{sensor}: no response")
+                ok = False
+            elif reply.reason != "NONE":
+                print(f"{sensor}: NAK, error reason: {reply.reason}")
+                ok = False
+            else:
+                print(f"{sensor}: ACK")
+        return ok
 
     def onAckNak(self, p):
         """Informative handler for ACK/NAK responses"""
@@ -1207,6 +1222,11 @@ def _sensorField(descriptor: Descriptor, name: str) -> Optional[FieldDescriptor]
 
 def _sensorValue(field: FieldDescriptor, raw: Any) -> Any:
     """Convert a CLI string to the field's type"""
+    if field.type == FieldDescriptor.TYPE_FLOAT:
+        value = float(raw)
+        if math.isfinite(value) and abs(value) > 3.4028234663852886e38:
+            raise ValueError("out of float range")
+        return value
     if not isinstance(raw, str):
         return raw
     if field.type == FieldDescriptor.TYPE_BOOL:
@@ -1215,7 +1235,7 @@ def _sensorValue(field: FieldDescriptor, raw: Any) -> Any:
         if raw.lower() in {"f", "false", "no", "0"}:
             return False
         raise ValueError("expected true or false")
-    if field.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE):
+    if field.type == FieldDescriptor.TYPE_DOUBLE:
         return float(raw)
     if field.enum_type is not None:
         value = field.enum_type.values_by_name.get(raw.upper())

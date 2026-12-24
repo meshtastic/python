@@ -510,11 +510,12 @@ def onConnected(interface):
 
         if args.sensor_config:
             closeNow = True
-            waitForAckNak = True
             try:
-                interface.getNode(args.dest, False, **getNode_kwargs).sensorConfig(args.sensor_config)
+                ok = interface.getNode(args.dest, False, **getNode_kwargs).sensorConfig(args.sensor_config)
             except ValueError as ex:
                 meshtastic.util.our_exit(f"ERROR: {ex}", 1)
+            if not ok:
+                meshtastic.util.our_exit("ERROR: a sensor command was rejected or not answered", 1)
 
         if args.reboot_ota:
             closeNow = True
