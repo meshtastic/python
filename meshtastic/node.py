@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 
-from meshtastic.protobuf import admin_pb2, apponly_pb2, channel_pb2, config_pb2, localonly_pb2, mesh_pb2, portnums_pb2
+from meshtastic.protobuf import admin_pb2, apponly_pb2, channel_pb2, config_pb2, field_metadata_pb2, localonly_pb2, mesh_pb2, portnums_pb2
 from meshtastic.util import (
     Timeout,
     camel_to_snake,
@@ -1221,6 +1221,18 @@ def _sensorField(descriptor: Descriptor, name: str) -> Optional[FieldDescriptor]
 
 
 def _sensorValue(field: FieldDescriptor, raw: Any) -> Any:
+    """Convert a CLI string to the field's type, within the limits its field_metadata gives"""
+    value = _sensorConvert(field, raw)
+    meta = field.GetOptions().Extensions[field_metadata_pb2.field_metadata]
+    unit = f" {meta.unit}" if meta.unit else ""
+    if meta.HasField("min_value") and value < meta.min_value:
+        raise ValueError(f"below the minimum of {meta.min_value:g}{unit}")
+    if meta.HasField("max_value") and value > meta.max_value:
+        raise ValueError(f"above the maximum of {meta.max_value:g}{unit}")
+    return value
+
+
+def _sensorConvert(field: FieldDescriptor, raw: Any) -> Any:
     """Convert a CLI string to the field's type"""
     if field.type == FieldDescriptor.TYPE_FLOAT:
         value = float(raw)

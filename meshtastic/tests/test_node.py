@@ -11,7 +11,7 @@ from hypothesis import given, strategies as st
 
 from ..protobuf import admin_pb2, localonly_pb2, config_pb2, mesh_pb2, nanopb_pb2
 from ..protobuf.channel_pb2 import Channel # pylint: disable=E0611
-from ..node import Node
+from ..node import Node, _sensorValue
 from ..serial_interface import SerialInterface
 from ..mesh_interface import MeshInterface
 from ..util import Timeout, to_node_num
@@ -284,6 +284,15 @@ def test_sensorConfig_one_message_per_sensor():
     assert sent[0].scd4x_config.set_target_co2_conc == 420
     assert not sent[0].HasField("sen5x_config")
     assert sent[1].sen5x_config.set_temperature == 1.5
+
+
+@pytest.mark.unit
+def test_sensorValue_applies_field_metadata_limits():
+    """Test the min/max from a field's field_metadata bound the value (hop_limit is 0-7)"""
+    hop_limit = config_pb2.Config.LoRaConfig.DESCRIPTOR.fields_by_name["hop_limit"]
+    assert _sensorValue(hop_limit, "7") == 7
+    with pytest.raises(ValueError, match="maximum of 7"):
+        _sensorValue(hop_limit, "8")
 
 
 @pytest.mark.unit
