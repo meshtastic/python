@@ -3,11 +3,15 @@
 
 import base64
 import logging
+import math
 import time
 
-from typing import Optional, Union, List
+from types import SimpleNamespace
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-from meshtastic.protobuf import admin_pb2, apponly_pb2, channel_pb2, config_pb2, localonly_pb2, mesh_pb2, portnums_pb2
+from google.protobuf.descriptor import Descriptor, FieldDescriptor
+
+from meshtastic.protobuf import admin_pb2, apponly_pb2, channel_pb2, config_pb2, field_metadata_pb2, localonly_pb2, mesh_pb2, portnums_pb2
 from meshtastic.util import (
     Timeout,
     camel_to_snake,
@@ -1060,6 +1064,61 @@ class Node:
         else:
             self._requestChannel(index + 1)
 
+    def sensorConfig(self, settings: Iterable[Tuple[str, Any]]):
+        """Send sensor commands such as ("scd4x_config.set_asc", "true"), one admin message per sensor.
+
+        Field paths and value types come from the SensorConfig protobuf, so new sensors and fields need no change here.
+        Raises ValueError on an unknown field or a value that doesn't fit the field.
+        Returns False if the node rejected a command or didn't answer.
+        """
+        perSensor: Dict[str, admin_pb2.AdminMessage] = {}
+        for path, raw in settings:
+            names = path.split(".")
+            if names[0] == "sensor_config":
+                names = names[1:]
+            if len(names) < 2:
+                raise _unknownSensorSetting(path)
+            p = perSensor.setdefault(camel_to_snake(names[0]), admin_pb2.AdminMessage())
+            msg, field = _sensorLeaf(p.sensor_config, names, path)
+            try:
+                setattr(msg, field.name, _sensorValue(field, raw))
+            except (TypeError, ValueError) as ex:
+                raise ValueError(f"Invalid value {raw!r} for sensor setting {path}: {ex}") from ex
+
+        # The node hands a sensor_config to the first sensor that claims it, so each sensor gets its own message
+        self.ensureSessionKey()
+        ok = True
+        for sensor, p in perSensor.items():
+            logger.info(f"Sending sensor config: {message_to_json(p.sensor_config)}")
+            # Wait on this packet's own reply, not the interface's shared ACK flags. The local node needs the wait too:
+            # closing right after the write can drop the packet before the node reads it.
+            reply = SimpleNamespace(reason=None, implicit=False)
+            self._sendAdmin(p, onResponse=lambda packet, r=reply: self._sensorReply(r, packet), onResponseAckPermitted=True)
+            if self.noProto:
+                ok = False  # nothing was sent, so nothing was confirmed
+                continue
+            if not self.iface._timeout.waitForSet(reply, attrs=("reason",)):
+                print(f"{sensor}: {'sent, but no reply from the node' if reply.implicit else 'no response'}")
+                ok = False
+            elif reply.reason != "NONE":
+                print(f"{sensor}: NAK, error reason: {reply.reason}")
+                ok = False
+            else:
+                print(f"{sensor}: ACK")
+        return ok
+
+    def _sensorReply(self, reply: SimpleNamespace, packet: dict):
+        """Record a sensor command's reply; a remote command waits past the local radio's implicit ACK"""
+        decoded = packet["decoded"]
+        reason = decoded.get("routing", {}).get("errorReason", "NONE")
+        if reason == "NONE" and self != self.iface.localNode and packet.get("from") == self.iface.localNode.nodeNum:
+            reply.implicit = True
+            self.iface._addResponseHandler(
+                decoded["requestId"], lambda nextPacket: self._sensorReply(reply, nextPacket), ackPermitted=True
+            )
+            return
+        reply.reason = reason
+
     def onAckNak(self, p):
         """Informative handler for ACK/NAK responses"""
         if p["decoded"]["routing"]["errorReason"] != "NONE":
@@ -1105,6 +1164,7 @@ class Node:
         wantResponse: bool=True,
         onResponse=None,
         adminIndex: int=0,
+        onResponseAckPermitted: bool=False,
     ):
         """Send an admin message to the specified node (or the local node if destNodeNum is zero)"""
 
@@ -1128,6 +1188,7 @@ class Node:
                 wantAck=True,
                 wantResponse=wantResponse,
                 onResponse=onResponse,
+                onResponseAckPermitted=onResponseAckPermitted,
                 channelIndex=adminIndex,
                 pkiEncrypted=True,
             )
@@ -1159,3 +1220,77 @@ class Node:
                     "hash": hash_val,
                 })
         return result
+
+
+def _sensorField(descriptor: Descriptor, name: str) -> Optional[FieldDescriptor]:
+    """Field by protobuf, JSON or camelCase name"""
+    return descriptor.fields_by_name.get(camel_to_snake(name)) or next(
+        (f for f in descriptor.fields if f.json_name == name), None
+    )
+
+
+def _sensorValue(field: FieldDescriptor, raw: Any) -> Any:
+    """Convert a CLI string to the field's type, within the limits its field_metadata gives"""
+    value = _sensorConvert(field, raw)
+    meta = field.GetOptions().Extensions[field_metadata_pb2.field_metadata]
+    unit = f" {meta.unit}" if meta.unit else ""
+    if meta.HasField("min_value") and value < meta.min_value:
+        raise ValueError(f"below the minimum of {meta.min_value:g}{unit}")
+    if meta.HasField("max_value") and value > meta.max_value:
+        raise ValueError(f"above the maximum of {meta.max_value:g}{unit}")
+    return value
+
+
+def _sensorConvert(field: FieldDescriptor, raw: Any) -> Any:
+    """Convert a CLI string to the field's type"""
+    value = raw
+    if isinstance(raw, str):
+        if field.type == FieldDescriptor.TYPE_BOOL:
+            if raw.lower() not in _BOOL_WORDS:
+                raise ValueError("expected true or false")
+            value = _BOOL_WORDS[raw.lower()]
+        elif field.enum_type is not None:
+            enumValue = field.enum_type.values_by_name.get(raw.upper())
+            if enumValue is None:
+                raise ValueError(f"expected one of {', '.join(v.name for v in field.enum_type.values)}")
+            value = enumValue.number
+        elif field.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE):
+            value = float(raw)
+        elif field.type != FieldDescriptor.TYPE_STRING:
+            value = int(raw)
+    if field.type == FieldDescriptor.TYPE_FLOAT:
+        value = float(value)
+        if math.isfinite(value) and abs(value) > 3.4028234663852886e38:
+            raise ValueError("out of float range")
+    return value
+
+
+_BOOL_WORDS = {"t": True, "true": True, "yes": True, "1": True, "f": False, "false": False, "no": False, "0": False}
+
+
+def _sensorLeaf(msg: Any, names: List[str], path: str) -> Tuple[Any, FieldDescriptor]:
+    """The message holding the field a dotted sensor setting names, and that field"""
+    for name in names[:-1]:
+        parent = _sensorField(msg.DESCRIPTOR, name)
+        if parent is None or parent.message_type is None:
+            raise _unknownSensorSetting(path)
+        msg = getattr(msg, parent.name)
+    field = _sensorField(msg.DESCRIPTOR, names[-1])
+    if field is None or field.message_type is not None:
+        raise _unknownSensorSetting(path)
+    return msg, field
+
+
+def _unknownSensorSetting(path: str) -> ValueError:
+    return ValueError(f"Unknown sensor setting {path}. Choices: {', '.join(sensorConfigFields())}")
+
+
+def sensorConfigFields(descriptor: Descriptor = admin_pb2.SensorConfig.DESCRIPTOR, prefix: str = "") -> List[str]:
+    """Every settable sensor field, as dotted paths"""
+    fields: List[str] = []
+    for f in descriptor.fields:
+        if f.message_type is not None:
+            fields.extend(sensorConfigFields(f.message_type, f"{prefix}{f.name}."))
+        else:
+            fields.append(f"{prefix}{f.name}")
+    return fields

@@ -748,6 +748,22 @@ def test_main_set_ham_to_KI123(capsys):
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_main_sensor_config():
+    """Test --sensor-config passes field/value pairs to the destination node"""
+    sys.argv = ["", "--sensor-config", "scd4x_config.set_asc", "true", "--sensor-config", "scd30_config.soft_reset", "true"]
+    mt_config.args = sys.argv
+
+    mocked_node = MagicMock(autospec=Node)
+    iface = MagicMock(autospec=SerialInterface)
+    iface.getNode.return_value = mocked_node
+
+    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+        main()
+    mocked_node.sensorConfig.assert_called_once_with([["scd4x_config.set_asc", "true"], ["scd30_config.soft_reset", "true"]])
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 def test_main_reboot(capsys):
     """Test --reboot"""
     sys.argv = ["", "--reboot"]
