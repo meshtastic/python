@@ -72,8 +72,8 @@ class PPK2PowerSupply(PowerSupply):
                 # normally we poll using this timeout, but sometimes
                 # reset_measurement() will notify us to read immediately
 
-                # always reads 4096 bytes, even if there is no new samples - or possibly the python single thread (because of global interpreter lock)
-                # is always behind and thefore we are inherently dropping samples semi randomly!!!
+                # always reads 4096 bytes, even if there are no new samples - or possibly the python single thread (because of global interpreter lock)
+                # is always behind and therefore we are inherently dropping samples semi randomly!!!
                 read_data = self.r.get_data()
                 if read_data != b"":
                     samples, _ = self.r.get_samples(read_data)
@@ -143,7 +143,7 @@ class PPK2PowerSupply(PowerSupply):
         super().close()
 
     def setIsSupply(self, is_supply: bool):
-        """If in supply mode we will provide power ourself, otherwise we are just an amp meter."""
+        """If in supply mode we will provide power ourselves, otherwise we are just an amp meter."""
 
         assert self.v > 0.8  # We must set a valid voltage before calling this method
 
@@ -157,7 +157,7 @@ class PPK2PowerSupply(PowerSupply):
 
         if (
             not is_supply
-        ):  # min power outpuf of PPK2.  If less than this assume we want just meter mode.
+        ):  # min power output of PPK2.  If less than this assume we want just meter mode.
             self.r.use_ampere_meter()
         else:
             self.r.use_source_meter()  # set source meter mode
