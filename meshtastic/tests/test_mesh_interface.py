@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from hypothesis import given, strategies as st
 
-from ..protobuf import mesh_pb2, config_pb2, portnums_pb2
+from ..protobuf import admin_pb2, mesh_pb2, config_pb2, portnums_pb2
 from .. import BROADCAST_ADDR, LOCAL_ADDR
 from ..mesh_interface import MeshInterface, _timeago
 from ..node import Node
@@ -134,6 +134,26 @@ def test_showInfo_does_not_change_the_nodes(iface_with_nodes):
     assert "44:17:93:88:f8:1c" in info
     assert "payload" not in info
     assert iface.nodes == before
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_showInfo_after_admin_response():
+    """Test that showInfo() works after a node has answered an admin request, and leaves out its session key"""
+    node = {"num": 2, "user": {"id": "!00000002"}}
+    packet = mesh_pb2.MeshPacket(to=1, id=7)
+    setattr(packet, "from", 2)
+    packet.decoded.portnum = portnums_pb2.PortNum.ADMIN_APP
+    packet.decoded.payload = admin_pb2.AdminMessage(session_passkey=b"key").SerializeToString()
+
+    with MeshInterface(noProto=True) as iface, patch("meshtastic.mesh_interface.publishingThread"):
+        iface.nodes = {"!00000002": node}
+        iface.nodesByNum = {2: node}
+        iface._handlePacketFromRadio(packet)
+        info = iface.showInfo()
+    assert "!00000002" in info
+    assert "adminSessionPassKey" not in info
+    assert node["adminSessionPassKey"] == b"key"  # still there for the next admin message
 
 
 @pytest.mark.unit

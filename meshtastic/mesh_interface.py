@@ -210,7 +210,8 @@ class MeshInterface:  # pylint: disable=R0902
             for n in list(self.nodes.values()):
                 # when the TBeam is first booted, it sometimes shows the raw data
                 # so, we will just remove any raw keys
-                keys_to_remove = ("raw", "decoded", "payload")
+                # the admin session key is bytes too, which json cannot print
+                keys_to_remove = ("raw", "decoded", "payload", "adminSessionPassKey")
                 n2 = remove_keys_from_dict(keys_to_remove, n)
 
                 # if we have 'macaddr', re-format it
