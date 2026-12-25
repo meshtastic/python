@@ -1095,6 +1095,7 @@ class Node:
             reply = SimpleNamespace(reason=None, implicit=False)
             self._sendAdmin(p, onResponse=lambda packet, r=reply: self._sensorReply(r, packet), onResponseAckPermitted=True)
             if self.noProto:
+                ok = False  # nothing was sent, so nothing was confirmed
                 continue
             if not self.iface._timeout.waitForSet(reply, attrs=("reason",)):
                 print(f"{sensor}: {'sent, but no reply from the node' if reply.implicit else 'no response'}")
