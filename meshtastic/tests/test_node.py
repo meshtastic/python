@@ -1928,6 +1928,31 @@ def test_setOwner_valid_names(caplog):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("name, expected", [
+    ("yb", "yb"),
+    ("ABCDE", "ABCD"),
+    ("🟨", "🟨"),
+    ("A🟨", "A"),
+    ("🟨🟨", "🟨"),
+    ("ééé", "éé"),
+    ("ABCé", "ABC"),
+])
+def test_setOwner_short_name_utf8_bytes(name, expected):
+    """Do not send more bytes than the firmware short-name buffer allows."""
+    iface = MagicMock(autospec=MeshInterface)
+    node = Node(iface, 123, noProto=True)
+    iface.localNode = node
+    with patch.object(node, "_sendAdmin") as send:
+        node.setOwner(short_name=name)
+
+    msg = send.call_args.args[0]
+    # Check the serialized request, rather than just the CLI output.
+    decoded = admin_pb2.AdminMessage.FromString(msg.SerializeToString())
+    assert decoded.set_owner.short_name == expected
+    assert len(decoded.set_owner.short_name.encode("utf-8")) < _USER_NANOPB['short_name'].max_size
+
+
+@pytest.mark.unit
 def test_start_ota_local_node():
     """Test startOTA on local node"""
     iface = MagicMock(autospec=MeshInterface)
