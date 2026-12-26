@@ -185,6 +185,17 @@ def test_smokevirt_set_owner_short(firmware_node):
     )
 
 
+@pytest.mark.smokevirt
+def test_smokevirt_set_owner_short_unicode(firmware_node):
+    """A valid emoji can be replaced, and oversized UTF-8 names are truncated."""
+    for submitted, expected in (("🟨", "🟨"), ("yb", "yb"), ("A🟨", "A")):
+        cli_then_verify(
+            firmware_node.port,
+            ["--set-owner-short", submitted],
+            lambda iface, expected=expected: _assert_short_name(iface, expected),
+        )
+
+
 # --- Position --------------------------------------------------------------
 
 @pytest.mark.smokevirt

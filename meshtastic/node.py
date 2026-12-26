@@ -346,7 +346,7 @@ class Node:
         self.ensureSessionKey()
         p = admin_pb2.AdminMessage()
 
-        nChars = 4
+        max_short_name_bytes = 4
         if long_name is not None:
             long_name = long_name.strip()
             # Validate that long_name is not empty or whitespace-only
@@ -359,9 +359,12 @@ class Node:
             # Validate that short_name is not empty or whitespace-only
             if not short_name:
                 our_exit("ERROR: Short Name cannot be empty or contain only whitespace characters")
-            if len(short_name) > nChars:
-                short_name = short_name[:nChars]
-                print(f"Maximum is 4 characters, truncated to {short_name}")
+            # The firmware's five-byte buffer includes a terminating NUL.
+            # Keep only complete UTF-8 characters within the four-byte limit.
+            encoded_short_name = short_name.encode("utf-8")
+            if len(encoded_short_name) > max_short_name_bytes:
+                short_name = encoded_short_name[:max_short_name_bytes].decode("utf-8", errors="ignore")
+                print(f"Maximum is {max_short_name_bytes} UTF-8 bytes, truncated to {short_name}")
             p.set_owner.short_name = short_name
         if is_unmessagable is not None:
             p.set_owner.is_unmessagable = is_unmessagable
