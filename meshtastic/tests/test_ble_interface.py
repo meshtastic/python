@@ -242,7 +242,7 @@ def test_ble_client_close_fails_running_and_waiting_operations() -> None:
     client = BLEClient()
     running = threading.Event()
     waiting = threading.Event()
-    errors = {}
+    errors: dict = {}
 
     async def hung_op() -> None:
         running.set()
