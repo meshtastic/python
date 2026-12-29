@@ -106,6 +106,10 @@ class MeshInterface:  # pylint: disable=R0902
         self.debugOut = debugOut
         self.nodes: Optional[Dict[str, Dict]] = None  # FIXME
         self.isConnected: threading.Event = threading.Event()
+        # Shared cancellation signal: close() sets it for every transport
+        # (BLE has no reader loop of its own checking a transport flag), and
+        # _waitConnected polls it so a close() ends a pending connect wait.
+        self._wantExit: bool = False
         self.noProto: bool = noProto
         self.localNode: meshtastic.node.Node = meshtastic.node.Node(
             self, -1, timeout=timeout
@@ -144,6 +148,9 @@ class MeshInterface:  # pylint: disable=R0902
 
     def close(self):
         """Shutdown this interface"""
+        # Set the cancellation signal first, so it survives even if
+        # _sendDisconnect() below raises on a dead link.
+        self._wantExit = True
         if self.heartbeatTimer:
             self.heartbeatTimer.cancel()
 
@@ -1162,6 +1169,13 @@ class MeshInterface:  # pylint: disable=R0902
                     logger.info("No reply to want_config, sending it again")
                     self._startConfig()
                     next_retry = now + WANT_CONFIG_RETRY_SECS
+            # close() may have landed just as isConnected was set, exiting
+            # the loop above without the in-loop check ever running. A
+            # closed interface must not report a successful connection.
+            if getattr(self, "_wantExit", False):
+                raise MeshInterface.MeshInterfaceError(
+                    "Connection closed while waiting for connection completion"
+                )
 
         # If we failed while connecting, raise the connection to the client
         if self.failure:

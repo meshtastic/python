@@ -2,6 +2,7 @@
 """
 import asyncio
 import atexit
+import contextlib
 import logging
 import struct
 import sys
@@ -30,10 +31,6 @@ logger = logging.getLogger(__name__)
 class BLEInterface(MeshInterface):
     """MeshInterface using BLE to connect to devices."""
 
-    # Declared at class level: close() may run during __init__ (connect-failure
-    # path) before the atexit handler is assigned further down in __init__.
-    _exit_handler: Optional[Any]
-
     class BLEError(Exception):
         """An exception class for BLE errors."""
 
@@ -61,45 +58,57 @@ class BLEInterface(MeshInterface):
 
         self.should_read = False
         self._closing = False
-
-        logger.debug("Threads starting")
-        self._want_receive = True
-        self._receiveThread: Optional[Thread] = Thread(
-            target=self._receiveFromRadioImpl, name="BLEReceive", daemon=True
-        )
-        self._receiveThread.start()
-        logger.debug("Threads running")
-
+        # Cleanup fields first: close() may run from the failure path below
+        # before the client connects or the atexit handler is registered,
+        # and it must find these initialized rather than trip over them.
         self.client: Optional[BLEClient] = None
+        self._exit_handler: Optional[Any] = None
+        self._want_receive = False
+        self._receiveThread: Optional[Thread] = None
+
         try:
+            logger.debug("Threads starting")
+            self._want_receive = True
+            self._receiveThread = Thread(
+                target=self._receiveFromRadioImpl, name="BLEReceive", daemon=True
+            )
+            self._receiveThread.start()
+            logger.debug("Threads running")
+
             logger.debug(f"BLE connecting to: {address if address else 'any'}")
             self.client = self.connect(address)
             logger.debug("BLE connected")
-        except BLEInterface.BLEError as e:
-            self.close()
-            raise e
 
-        if self.client.has_characteristic(LEGACY_LOGRADIO_UUID):
-            self.client.start_notify(
-                LEGACY_LOGRADIO_UUID, self.legacy_log_radio_handler
-            )
+            if self.client.has_characteristic(LEGACY_LOGRADIO_UUID):
+                self.client.start_notify(
+                    LEGACY_LOGRADIO_UUID, self.legacy_log_radio_handler
+                )
 
-        if self.client.has_characteristic(LOGRADIO_UUID):
-            self.client.start_notify(LOGRADIO_UUID, self.log_radio_handler)
+            if self.client.has_characteristic(LOGRADIO_UUID):
+                self.client.start_notify(LOGRADIO_UUID, self.log_radio_handler)
 
-        logger.debug("Mesh configure starting")
-        self._startConfig()
-        if not self.noProto:
-            self._waitConnected(timeout=60.0)
-            self.waitForConfig()
+            logger.debug("Mesh configure starting")
+            self._startConfig()
+            if not self.noProto:
+                self._waitConnected(timeout=60.0)
+                self.waitForConfig()
 
-        logger.debug("Register FROMNUM notify callback")
-        self.client.start_notify(FROMNUM_UUID, self.from_num_handler)
+            logger.debug("Register FROMNUM notify callback")
+            self.client.start_notify(FROMNUM_UUID, self.from_num_handler)
 
-        # We MUST run atexit (if we can) because otherwise (at least on linux) the BLE device is not disconnected
-        # and future connection attempts will fail.  (BlueZ kinda sucks)
-        # Note: the on disconnected callback will call our self.close which will make us nicely wait for threads to exit
-        self._exit_handler: Optional[Any] = atexit.register(self.client.disconnect)
+            # We MUST run atexit (if we can) because otherwise (at least on linux) the BLE device is not disconnected
+            # and future connection attempts will fail.  (BlueZ kinda sucks)
+            # Note: the on disconnected callback will call our self.close which will make us nicely wait for threads to exit
+            self._exit_handler = atexit.register(self.client.disconnect)
+        except Exception:
+            # If connecting or the handshake raises, the caller never
+            # receives a reference to this instance and cannot call close()
+            # themselves. Clean up the reader thread + client here (as
+            # StreamInterface does) so retries don't leak a connected BLE
+            # client; a cleanup failure must not mask the original error.
+            with contextlib.suppress(Exception):
+                self.close()
+            raise
 
     def __repr__(self):
         rep = f"BLEInterface(address={self.client.address if self.client else None!r}"
@@ -195,8 +204,18 @@ class BLEInterface(MeshInterface):
         # Bleak docs recommend always doing a scan before connecting (even if we know addr)
         device = self.find_device(address)
         client = BLEClient(device.address, disconnected_callback=lambda _: self.close())
-        client.connect()
-        client.discover()
+        try:
+            client.connect()
+            client.discover()
+        except Exception:
+            # Not yet assigned to self.client, so __init__'s cleanup cannot
+            # reach it: close the half-open client (and its event-loop
+            # thread) here rather than leak it on every retry.
+            with contextlib.suppress(Exception):
+                client.disconnect()
+            with contextlib.suppress(Exception):
+                client.close()
+            raise
         return client
 
     def _receiveFromRadioImpl(self) -> None:

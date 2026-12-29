@@ -6,6 +6,7 @@ import pytest
 from bleak.exc import BleakError
 
 from ..ble_interface import BLEInterface
+from ..mesh_interface import MeshInterface
 
 
 @pytest.mark.unit
@@ -142,3 +143,51 @@ def test_ble_close_can_retry_after_cleanup_failure(failure) -> None:
     unregister.assert_called_once_with(iface._exit_handler)
     client.close.assert_called()
     notification.assert_called()
+
+
+@pytest.mark.unit
+def test_ble_handshake_failure_cleans_up_client_and_reader():
+    """A _waitConnected timeout in __init__ must not leak the BLE client"""
+    client = MagicMock()
+    client.has_characteristic.return_value = False
+    captured = []
+
+    def capture(iface):
+        captured.append(iface)
+
+    with patch.object(BLEInterface, "connect", return_value=client), patch.object(
+        BLEInterface, "_startConfig", capture
+    ), patch.object(
+        BLEInterface,
+        "_waitConnected",
+        side_effect=MeshInterface.MeshInterfaceError("timed out"),
+    ):
+        with pytest.raises(MeshInterface.MeshInterfaceError, match="timed out"):
+            BLEInterface("AA:BB:CC:DD:EE:FF", timeout=2)
+    client.disconnect.assert_called_once()
+    client.close.assert_called_once()
+    # close() ran before the atexit handler was ever registered: the field
+    # must have been initialized (not tripped over) and left as None, with
+    # the shared cancellation signal set and no client left behind.
+    assert len(captured) == 1
+    iface = captured[0]
+    assert iface._exit_handler is None
+    assert iface.client is None
+    assert iface._wantExit is True
+
+
+@pytest.mark.unit
+def test_ble_connect_failure_closes_half_open_client():
+    """A client that fails connect()/discover() must not leak its event loop"""
+    iface = object.__new__(BLEInterface)
+    device = MagicMock()
+    device.address = "AA:BB:CC:DD:EE:FF"
+    client = MagicMock()
+    client.discover.side_effect = RuntimeError("discover failed")
+    with patch.object(BLEInterface, "find_device", return_value=device), patch(
+        "meshtastic.ble_interface.BLEClient", return_value=client
+    ):
+        with pytest.raises(RuntimeError, match="discover failed"):
+            iface.connect("AA:BB:CC:DD:EE:FF")
+    client.disconnect.assert_called_once()
+    client.close.assert_called_once()

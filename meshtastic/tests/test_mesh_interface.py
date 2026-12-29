@@ -804,10 +804,43 @@ def test_waitConnected_stops_when_interface_is_closed():
         worker = threading.Thread(target=wait)
         worker.start()
         time.sleep(0.2)
-        iface._wantExit = True  # what TCP/Stream close() sets
+        iface._wantExit = True  # what close() sets, for every transport
         worker.join(2)
     assert not worker.is_alive()
     assert errors == ["Connection closed while waiting for connection completion"]
+
+
+@pytest.mark.unit
+def test_close_sets_want_exit_for_every_transport():
+    """MeshInterface.close() is the shared cancellation signal, BLE included"""
+    iface = MeshInterface()
+    assert iface._wantExit is False
+    with patch.object(iface, "_sendDisconnect"):
+        iface.close()
+    assert iface._wantExit is True
+
+    # The signal is set before the disconnect is sent, so it survives a
+    # _sendDisconnect() that raises on an already-dead link.
+    iface = MeshInterface()
+    with patch.object(
+        iface, "_sendDisconnect", side_effect=RuntimeError("link dead")
+    ):
+        with pytest.raises(RuntimeError, match="link dead"):
+            iface.close()
+    assert iface._wantExit is True
+
+
+@pytest.mark.unit
+def test_waitConnected_raises_if_closed_as_the_wait_succeeds():
+    """A close() racing config completion must not return success"""
+    iface = MeshInterface()
+    iface.isConnected.set()
+    iface._wantExit = True
+    with patch.object(iface, "_startConfig"):
+        with pytest.raises(
+            MeshInterface.MeshInterfaceError, match="Connection closed"
+        ):
+            iface._waitConnected(30)
 
 
 @pytest.mark.unit
