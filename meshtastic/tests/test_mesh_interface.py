@@ -815,12 +815,21 @@ def test_close_sets_want_exit_for_every_transport():
     """MeshInterface.close() is the shared cancellation signal, BLE included"""
     iface = MeshInterface()
     assert iface._wantExit is False
-    with patch.object(iface, "_sendDisconnect"):
+    seen_during_disconnect = []
+    with patch.object(
+        iface,
+        "_sendDisconnect",
+        side_effect=lambda: seen_during_disconnect.append(iface._wantExit),
+    ):
         iface.close()
+    # The disconnect goes out before the signal: setting _wantExit first
+    # lets the stream reader exit and clear the stream, and the write
+    # would then silently skip the disconnect frame.
+    assert seen_during_disconnect == [False]
     assert iface._wantExit is True
 
-    # The signal is set before the disconnect is sent, so it survives a
-    # _sendDisconnect() that raises on an already-dead link.
+    # The signal is set in a finally, so it still lands when
+    # _sendDisconnect() raises on an already-dead link.
     iface = MeshInterface()
     with patch.object(
         iface, "_sendDisconnect", side_effect=RuntimeError("link dead")

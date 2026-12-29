@@ -1,5 +1,7 @@
 """Meshtastic unit tests for ble_interface.py"""
 
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -174,6 +176,69 @@ def test_ble_handshake_failure_cleans_up_client_and_reader():
     assert iface._exit_handler is None
     assert iface.client is None
     assert iface._wantExit is True
+
+
+@pytest.mark.unit
+def test_ble_handshake_failure_closes_client_when_disconnect_raises():
+    """Constructor cleanup must stop the client loop even if disconnect fails"""
+    client = MagicMock()
+    client.has_characteristic.return_value = False
+    client.disconnect.side_effect = RuntimeError("disconnect failed")
+
+    with patch.object(BLEInterface, "connect", return_value=client), patch.object(
+        BLEInterface, "_startConfig", lambda iface: None
+    ), patch.object(
+        BLEInterface,
+        "_waitConnected",
+        side_effect=MeshInterface.MeshInterfaceError("timed out"),
+    ):
+        with pytest.raises(MeshInterface.MeshInterfaceError, match="timed out"):
+            BLEInterface("AA:BB:CC:DD:EE:FF", timeout=2)
+    client.disconnect.assert_called_once()
+    # The caller never receives the interface, so nobody else can retry
+    # close(): the fallback must close the client (and its event loop).
+    client.close.assert_called_once()
+
+
+@pytest.mark.unit
+def test_ble_handshake_failure_cleanup_is_bounded(monkeypatch):
+    """A hung cleanup must not hold the handshake error hostage"""
+    client = MagicMock()
+    client.has_characteristic.return_value = False
+    release = threading.Event()
+    captured = []
+    monkeypatch.setattr(
+        BLEInterface, "_FAILURE_CLEANUP_TIMEOUT", 0.1, raising=False
+    )
+
+    def hung_close(iface):  # pylint: disable=unused-argument
+        release.wait(2)
+
+    def capture(iface):
+        captured.append(iface)
+
+    started = time.monotonic()
+    try:
+        with patch.object(
+            BLEInterface, "connect", return_value=client
+        ), patch.object(BLEInterface, "_startConfig", capture), patch.object(
+            BLEInterface,
+            "_waitConnected",
+            side_effect=MeshInterface.MeshInterfaceError("timed out"),
+        ), patch.object(BLEInterface, "close", hung_close):
+            with pytest.raises(MeshInterface.MeshInterfaceError, match="timed out"):
+                BLEInterface("AA:BB:CC:DD:EE:FF", timeout=2)
+    finally:
+        elapsed = time.monotonic() - started
+        release.set()
+        # hung_close never stopped the reader; do it here so the test
+        # does not leak the BLEReceive thread.
+        if captured:
+            captured[0]._want_receive = False
+            if captured[0]._receiveThread is not None:
+                captured[0]._receiveThread.join(timeout=2)
+    assert elapsed < 1.5
+    client.close.assert_called_once()
 
 
 @pytest.mark.unit

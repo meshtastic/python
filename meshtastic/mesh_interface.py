@@ -148,13 +148,18 @@ class MeshInterface:  # pylint: disable=R0902
 
     def close(self):
         """Shutdown this interface"""
-        # Set the cancellation signal first, so it survives even if
-        # _sendDisconnect() below raises on a dead link.
-        self._wantExit = True
         if self.heartbeatTimer:
             self.heartbeatTimer.cancel()
 
-        self._sendDisconnect()
+        try:
+            # Disconnect first, signal after: setting _wantExit first lets
+            # the stream reader exit and clear the stream, and the write
+            # would then silently skip the disconnect frame.
+            self._sendDisconnect()
+        finally:
+            # In a finally, so the cancellation signal still lands when
+            # _sendDisconnect() raises on an already-dead link.
+            self._wantExit = True
 
     def __enter__(self):
         return self

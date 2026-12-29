@@ -31,6 +31,12 @@ logger = logging.getLogger(__name__)
 class BLEInterface(MeshInterface):
     """MeshInterface using BLE to connect to devices."""
 
+    # How long constructor-failure cleanup may take before giving up on
+    # close() and just stopping the client. The GATT write and disconnect
+    # inside close() wait on futures with no timeout, so suppressing
+    # exceptions alone does not bound them.
+    _FAILURE_CLEANUP_TIMEOUT = 5.0
+
     class BLEError(Exception):
         """An exception class for BLE errors."""
 
@@ -106,9 +112,29 @@ class BLEInterface(MeshInterface):
             # themselves. Clean up the reader thread + client here (as
             # StreamInterface does) so retries don't leak a connected BLE
             # client; a cleanup failure must not mask the original error.
+            self._cleanup_after_failed_init()
+            raise
+
+    def _cleanup_after_failed_init(self) -> None:
+        """Best-effort, bounded cleanup when __init__ raises.
+
+        close() can hang (its disconnect GATT write waits on a future with
+        no timeout) or raise part-way (a failing client.disconnect() skips
+        client.close(), leaving the client's event-loop thread alive).
+        Nobody else can retry, so run close() on a daemon thread with a
+        deadline, then close whatever client is still assigned.
+        """
+
+        def _close() -> None:
             with contextlib.suppress(Exception):
                 self.close()
-            raise
+
+        cleanup = Thread(target=_close, name="BLECleanup", daemon=True)
+        cleanup.start()
+        cleanup.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
+        if self.client is not None:
+            with contextlib.suppress(Exception):
+                self.client.close()
 
     def __repr__(self):
         rep = f"BLEInterface(address={self.client.address if self.client else None!r}"
