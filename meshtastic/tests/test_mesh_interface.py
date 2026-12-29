@@ -784,7 +784,7 @@ def test_waitConnected_honours_configured_timeout():
     with patch.object(iface, "_startConfig"):
         with pytest.raises(MeshInterface.MeshInterfaceError):
             iface._waitConnected()
-    assert time.monotonic() - start < 2
+    assert time.monotonic() - start < 0.5
 
 
 @pytest.mark.unit
@@ -850,6 +850,48 @@ def test_waitConnected_raises_if_closed_as_the_wait_succeeds():
             MeshInterface.MeshInterfaceError, match="Connection closed"
         ):
             iface._waitConnected(30)
+
+
+@pytest.mark.unit
+def test_close_cancels_wait_before_disconnect_returns():
+    """A hung disconnect write must not keep a pending connect wait alive"""
+    iface = MeshInterface()
+    errors = []
+    disconnect_started = threading.Event()
+    release_disconnect = threading.Event()
+
+    def wait():
+        try:
+            iface._waitConnected(30)
+        except MeshInterface.MeshInterfaceError as ex:
+            errors.append(str(ex))
+
+    def hung_disconnect():
+        disconnect_started.set()
+        release_disconnect.wait(2)
+
+    with patch.object(iface, "_startConfig"), patch.object(
+        iface, "_sendDisconnect", side_effect=hung_disconnect
+    ):
+        worker = threading.Thread(target=wait)
+        worker.start()
+        time.sleep(0.2)
+        closer = threading.Thread(target=iface.close)
+        closer.start()
+        try:
+            assert disconnect_started.wait(2)
+            # _wantExit is still unset while the disconnect is in flight
+            # (the stream reader must not clear the stream first), yet the
+            # wait must already end rather than report success or hang.
+            assert iface._wantExit is False
+            worker.join(2)
+            assert not worker.is_alive()
+        finally:
+            release_disconnect.set()
+            closer.join(2)
+    assert not closer.is_alive()
+    assert iface._wantExit is True
+    assert errors == ["Connection closed while waiting for connection completion"]
 
 
 @pytest.mark.unit

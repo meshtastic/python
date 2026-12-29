@@ -236,13 +236,30 @@ class BLEInterface(MeshInterface):
         except Exception:
             # Not yet assigned to self.client, so __init__'s cleanup cannot
             # reach it: close the half-open client (and its event-loop
-            # thread) here rather than leak it on every retry.
-            with contextlib.suppress(Exception):
-                client.disconnect()
+            # thread) here rather than leak it on every retry. The
+            # disconnect waits on a future with no timeout, so bound it
+            # the same way constructor cleanup is bounded: a hung
+            # disconnect must not keep the original error from propagating
+            # or stop client.close() from running.
+            self._disconnect_bounded(client)
             with contextlib.suppress(Exception):
                 client.close()
             raise
         return client
+
+    def _disconnect_bounded(self, client: "BLEClient") -> None:
+        """Disconnect a client, giving up after the cleanup deadline"""
+
+        def _disconnect() -> None:
+            with contextlib.suppress(Exception):
+                client.disconnect()
+
+        cleanup = Thread(target=_disconnect, name="BLEDisconnect", daemon=True)
+        # Even failing to start the thread must not mask the connect
+        # error or skip the client.close() that follows.
+        with contextlib.suppress(Exception):
+            cleanup.start()
+            cleanup.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
 
     def _receiveFromRadioImpl(self) -> None:
         while self._want_receive:

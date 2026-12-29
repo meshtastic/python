@@ -110,6 +110,13 @@ class MeshInterface:  # pylint: disable=R0902
         # (BLE has no reader loop of its own checking a transport flag), and
         # _waitConnected polls it so a close() ends a pending connect wait.
         self._wantExit: bool = False
+        # Set by close() before the disconnect write, which can itself
+        # block (a BLE GATT write waits on a future with no timeout).
+        # _waitConnected polls this too, so a hung disconnect cannot keep
+        # a pending connect wait alive or let it report success. It is
+        # separate from _wantExit because the stream reader must not see
+        # _wantExit until the disconnect frame has gone out.
+        self._connectCancelled: bool = False
         self.noProto: bool = noProto
         self.localNode: meshtastic.node.Node = meshtastic.node.Node(
             self, -1, timeout=timeout
@@ -151,6 +158,9 @@ class MeshInterface:  # pylint: disable=R0902
         if self.heartbeatTimer:
             self.heartbeatTimer.cancel()
 
+        # Cancel any pending connect wait first: the disconnect write
+        # below can block, and the wait must end even if it never returns.
+        self._connectCancelled = True
         try:
             # Disconnect first, signal after: setting _wantExit first lets
             # the stream reader exit and clear the stream, and the write
@@ -160,6 +170,12 @@ class MeshInterface:  # pylint: disable=R0902
             # In a finally, so the cancellation signal still lands when
             # _sendDisconnect() raises on an already-dead link.
             self._wantExit = True
+
+    def _closeRequested(self) -> bool:
+        """Whether close() has begun, even if its disconnect is still hung"""
+        return getattr(self, "_wantExit", False) or getattr(
+            self, "_connectCancelled", False
+        )
 
     def __enter__(self):
         return self
@@ -1161,7 +1177,7 @@ class MeshInterface:  # pylint: disable=R0902
             while not self.isConnected.wait(
                 max(0.0, min(0.1, deadline - time.monotonic()))
             ):
-                if getattr(self, "_wantExit", False):
+                if self._closeRequested():
                     raise MeshInterface.MeshInterfaceError(
                         "Connection closed while waiting for connection completion"
                     )
@@ -1177,7 +1193,7 @@ class MeshInterface:  # pylint: disable=R0902
             # close() may have landed just as isConnected was set, exiting
             # the loop above without the in-loop check ever running. A
             # closed interface must not report a successful connection.
-            if getattr(self, "_wantExit", False):
+            if self._closeRequested():
                 raise MeshInterface.MeshInterfaceError(
                     "Connection closed while waiting for connection completion"
                 )

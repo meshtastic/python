@@ -256,3 +256,31 @@ def test_ble_connect_failure_closes_half_open_client():
             iface.connect("AA:BB:CC:DD:EE:FF")
     client.disconnect.assert_called_once()
     client.close.assert_called_once()
+
+
+@pytest.mark.unit
+def test_ble_connect_failure_cleanup_is_bounded(monkeypatch):
+    """A hung disconnect must not hold the connect error hostage"""
+    iface = object.__new__(BLEInterface)
+    device = MagicMock()
+    device.address = "AA:BB:CC:DD:EE:FF"
+    client = MagicMock()
+    client.discover.side_effect = RuntimeError("discover failed")
+    release = threading.Event()
+    client.disconnect.side_effect = lambda: release.wait(2)
+    monkeypatch.setattr(
+        BLEInterface, "_FAILURE_CLEANUP_TIMEOUT", 0.1, raising=False
+    )
+    started = time.monotonic()
+    try:
+        with patch.object(
+            BLEInterface, "find_device", return_value=device
+        ), patch("meshtastic.ble_interface.BLEClient", return_value=client):
+            with pytest.raises(RuntimeError, match="discover failed"):
+                iface.connect("AA:BB:CC:DD:EE:FF")
+    finally:
+        elapsed = time.monotonic() - started
+        release.set()
+    assert elapsed < 1.5
+    client.disconnect.assert_called_once()
+    client.close.assert_called_once()
