@@ -2,6 +2,8 @@
 
 import logging
 import re
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -771,6 +773,41 @@ def test_waitConnected_does_not_restart_a_config_download_under_way():
         with pytest.raises(MeshInterface.MeshInterfaceError):
             iface._waitConnected(0.05)
     start.assert_not_called()
+
+
+@pytest.mark.unit
+def test_waitConnected_honours_configured_timeout():
+    """A short configured timeout caps the default connection wait (#1038)"""
+    iface = MeshInterface(timeout=1)
+    iface._timeout = Timeout(0.05)
+    start = time.monotonic()
+    with patch.object(iface, "_startConfig"):
+        with pytest.raises(MeshInterface.MeshInterfaceError):
+            iface._waitConnected()
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.unit
+def test_waitConnected_stops_when_interface_is_closed():
+    """close() from another thread ends a pending connect wait (#1039)"""
+    iface = MeshInterface()
+    iface._wantExit = False
+    errors = []
+
+    def wait():
+        try:
+            iface._waitConnected(30)
+        except MeshInterface.MeshInterfaceError as ex:
+            errors.append(str(ex))
+
+    with patch.object(iface, "_startConfig"):
+        worker = threading.Thread(target=wait)
+        worker.start()
+        time.sleep(0.2)
+        iface._wantExit = True  # what TCP/Stream close() sets
+        worker.join(2)
+    assert not worker.is_alive()
+    assert errors == ["Connection closed while waiting for connection completion"]
 
 
 @pytest.mark.unit

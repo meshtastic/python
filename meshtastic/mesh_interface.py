@@ -1136,19 +1136,32 @@ class MeshInterface:  # pylint: disable=R0902
 
         A radio that is restarting when we connect can drop our want_config, and
         then never sends its config. While nothing of the config has arrived,
-        ask again every WANT_CONFIG_RETRY_SECS."""
+        ask again every WANT_CONFIG_RETRY_SECS.
+
+        A timeout configured on the interface caps this wait, so a caller
+        asking for replies within e.g. 2 seconds is not held here for the
+        full default. Closing the interface from another thread also ends
+        the wait instead of leaving connect() blocked until the deadline."""
         if not self.noProto:
+            timeout = min(timeout, self._timeout.expireTimeout)
             deadline = time.monotonic() + timeout
+            next_retry = time.monotonic() + WANT_CONFIG_RETRY_SECS
             while not self.isConnected.wait(
-                max(0.0, min(WANT_CONFIG_RETRY_SECS, deadline - time.monotonic()))
+                max(0.0, min(0.1, deadline - time.monotonic()))
             ):
-                if time.monotonic() >= deadline:
+                if getattr(self, "_wantExit", False):
+                    raise MeshInterface.MeshInterfaceError(
+                        "Connection closed while waiting for connection completion"
+                    )
+                now = time.monotonic()
+                if now >= deadline:
                     raise MeshInterface.MeshInterfaceError(
                         "Timed out waiting for connection completion"
                     )
-                if self.myInfo is None:
+                if self.myInfo is None and now >= next_retry:
                     logger.info("No reply to want_config, sending it again")
                     self._startConfig()
+                    next_retry = now + WANT_CONFIG_RETRY_SECS
 
         # If we failed while connecting, raise the connection to the client
         if self.failure:
