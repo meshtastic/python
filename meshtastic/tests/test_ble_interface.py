@@ -1,5 +1,6 @@
 """Meshtastic unit tests for ble_interface.py"""
 
+import concurrent.futures
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -254,7 +255,8 @@ def test_ble_connect_failure_closes_half_open_client():
     ):
         with pytest.raises(RuntimeError, match="discover failed"):
             iface.connect("AA:BB:CC:DD:EE:FF")
-    client.disconnect.assert_called_once()
+    client.bleak_client.disconnect.assert_called_once()
+    client.async_run.assert_called_once()
     client.close.assert_called_once()
 
 
@@ -266,21 +268,23 @@ def test_ble_connect_failure_cleanup_is_bounded(monkeypatch):
     device.address = "AA:BB:CC:DD:EE:FF"
     client = MagicMock()
     client.discover.side_effect = RuntimeError("discover failed")
-    release = threading.Event()
-    client.disconnect.side_effect = lambda: release.wait(2)
+    future = MagicMock()
+    future.result.side_effect = concurrent.futures.TimeoutError()
+    client.async_run.return_value = future
     monkeypatch.setattr(
         BLEInterface, "_FAILURE_CLEANUP_TIMEOUT", 0.1, raising=False
     )
     started = time.monotonic()
-    try:
-        with patch.object(
-            BLEInterface, "find_device", return_value=device
-        ), patch("meshtastic.ble_interface.BLEClient", return_value=client):
-            with pytest.raises(RuntimeError, match="discover failed"):
-                iface.connect("AA:BB:CC:DD:EE:FF")
-    finally:
-        elapsed = time.monotonic() - started
-        release.set()
+    with patch.object(
+        BLEInterface, "find_device", return_value=device
+    ), patch("meshtastic.ble_interface.BLEClient", return_value=client):
+        with pytest.raises(RuntimeError, match="discover failed"):
+            iface.connect("AA:BB:CC:DD:EE:FF")
+    elapsed = time.monotonic() - started
     assert elapsed < 1.5
-    client.disconnect.assert_called_once()
+    # The pending disconnect is cancelled while the client loop still
+    # runs, rather than left blocked on a future nobody can resolve
+    # once client.close() stops that loop.
+    future.result.assert_called_once_with(0.1)
+    future.cancel.assert_called_once()
     client.close.assert_called_once()

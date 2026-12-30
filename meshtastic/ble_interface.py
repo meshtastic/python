@@ -1,6 +1,7 @@
 """Bluetooth interface
 """
 import asyncio
+import concurrent.futures
 import atexit
 import contextlib
 import logging
@@ -248,18 +249,31 @@ class BLEInterface(MeshInterface):
         return client
 
     def _disconnect_bounded(self, client: "BLEClient") -> None:
-        """Disconnect a client, giving up after the cleanup deadline"""
+        """Disconnect a client, cancelling it after the cleanup deadline.
 
-        def _disconnect() -> None:
+        Starting the disconnect without waiting on it keeps a handle on
+        its future: on timeout the pending disconnect is cancelled while
+        the client's event loop still runs. A worker thread blocked in
+        disconnect() could not be cancelled, and once client.close()
+        stops the loop its future would never resolve, leaking the
+        thread on every failed attempt. Any failure here must not mask
+        the connect error or skip the client.close() that follows.
+        """
+        disconnect = None
+        try:
+            disconnect = client.bleak_client.disconnect()
+            future = client.async_run(disconnect)
+        except Exception:  # pylint: disable=W0718
+            if disconnect is not None:
+                disconnect.close()
+            return
+        try:
+            future.result(self._FAILURE_CLEANUP_TIMEOUT)
+        except concurrent.futures.TimeoutError:
             with contextlib.suppress(Exception):
-                client.disconnect()
-
-        cleanup = Thread(target=_disconnect, name="BLEDisconnect", daemon=True)
-        # Even failing to start the thread must not mask the connect
-        # error or skip the client.close() that follows.
-        with contextlib.suppress(Exception):
-            cleanup.start()
-            cleanup.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
+                future.cancel()
+        except Exception:  # pylint: disable=W0718
+            pass
 
     def _receiveFromRadioImpl(self) -> None:
         while self._want_receive:

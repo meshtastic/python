@@ -1174,6 +1174,29 @@ class MeshInterface:  # pylint: disable=R0902
             timeout = min(timeout, self._timeout.expireTimeout)
             deadline = time.monotonic() + timeout
             next_retry = time.monotonic() + WANT_CONFIG_RETRY_SECS
+            # The resend runs off this thread: on BLE its write waits on a
+            # future with no timeout, so a stalled resend done inline
+            # would bypass both the deadline and close() cancellation.
+            # Single-flight, so retries never stack up behind a hung one,
+            # and a resend failure is surfaced here rather than swallowed
+            # by the thread.
+            resend_thread: Optional[threading.Thread] = None
+            resend_errors: List[BaseException] = []
+
+            def _resend() -> None:
+                # Scheduling delay must not let a retry land after the
+                # radio started answering, the wait ended, or close().
+                if (
+                    self.myInfo is not None
+                    or self._closeRequested()
+                    or time.monotonic() >= deadline
+                ):
+                    return
+                try:
+                    self._startConfig()
+                except BaseException as ex:  # pylint: disable=W0718
+                    resend_errors.append(ex)
+
             while not self.isConnected.wait(
                 max(0.0, min(0.1, deadline - time.monotonic()))
             ):
@@ -1181,14 +1204,23 @@ class MeshInterface:  # pylint: disable=R0902
                     raise MeshInterface.MeshInterfaceError(
                         "Connection closed while waiting for connection completion"
                     )
+                if resend_errors:
+                    raise resend_errors[0]
                 now = time.monotonic()
                 if now >= deadline:
                     raise MeshInterface.MeshInterfaceError(
                         "Timed out waiting for connection completion"
                     )
-                if self.myInfo is None and now >= next_retry:
+                if (
+                    self.myInfo is None
+                    and now >= next_retry
+                    and (resend_thread is None or not resend_thread.is_alive())
+                ):
                     logger.info("No reply to want_config, sending it again")
-                    self._startConfig()
+                    resend_thread = threading.Thread(
+                        target=_resend, name="WantConfigRetry", daemon=True
+                    )
+                    resend_thread.start()
                     next_retry = now + WANT_CONFIG_RETRY_SECS
             # close() may have landed just as isConnected was set, exiting
             # the loop above without the in-loop check ever running. A

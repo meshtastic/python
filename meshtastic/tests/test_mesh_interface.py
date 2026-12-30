@@ -868,7 +868,7 @@ def test_close_cancels_wait_before_disconnect_returns():
 
     def hung_disconnect():
         disconnect_started.set()
-        release_disconnect.wait(2)
+        release_disconnect.wait()
 
     with patch.object(iface, "_startConfig"), patch.object(
         iface, "_sendDisconnect", side_effect=hung_disconnect
@@ -892,6 +892,46 @@ def test_close_cancels_wait_before_disconnect_returns():
     assert not closer.is_alive()
     assert iface._wantExit is True
     assert errors == ["Connection closed while waiting for connection completion"]
+
+
+@pytest.mark.unit
+def test_waitConnected_timeout_not_blocked_by_hung_resend():
+    """A stalled want_config resend must not bypass the connect timeout"""
+    iface = MeshInterface()
+    release_resend = threading.Event()
+    resend_started = threading.Event()
+
+    def hung_resend():
+        resend_started.set()
+        release_resend.wait(2)
+
+    started = time.monotonic()
+    try:
+        with patch(
+            "meshtastic.mesh_interface.WANT_CONFIG_RETRY_SECS", 0.01
+        ), patch.object(iface, "_startConfig", side_effect=hung_resend):
+            with pytest.raises(
+                MeshInterface.MeshInterfaceError, match="Timed out"
+            ):
+                iface._waitConnected(0.2)
+    finally:
+        elapsed = time.monotonic() - started
+        release_resend.set()
+    assert resend_started.is_set()
+    assert elapsed < 1
+
+
+@pytest.mark.unit
+def test_waitConnected_surfaces_resend_failure():
+    """A failing want_config resend must not be swallowed by the wait"""
+    iface = MeshInterface()
+    with patch(
+        "meshtastic.mesh_interface.WANT_CONFIG_RETRY_SECS", 0.01
+    ), patch.object(
+        iface, "_startConfig", side_effect=RuntimeError("write failed")
+    ):
+        with pytest.raises(RuntimeError, match="write failed"):
+            iface._waitConnected(5)
 
 
 @pytest.mark.unit
