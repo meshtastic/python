@@ -1,13 +1,15 @@
 """Bluetooth interface
 """
 import asyncio
+import concurrent.futures
 import atexit
+import contextlib
 import logging
 import struct
 import sys
 import time
 import io
-from threading import Thread, Event
+from threading import Thread, Event, Lock, current_thread
 from typing import Any, List, Optional
 
 import google.protobuf
@@ -30,9 +32,11 @@ logger = logging.getLogger(__name__)
 class BLEInterface(MeshInterface):
     """MeshInterface using BLE to connect to devices."""
 
-    # Declared at class level: close() may run during __init__ (connect-failure
-    # path) before the atexit handler is assigned further down in __init__.
-    _exit_handler: Optional[Any]
+    # How long constructor-failure cleanup may take before giving up on
+    # close() and just stopping the client. The GATT write and disconnect
+    # inside close() wait on futures with no timeout, so suppressing
+    # exceptions alone does not bound them.
+    _FAILURE_CLEANUP_TIMEOUT = 5.0
 
     class BLEError(Exception):
         """An exception class for BLE errors."""
@@ -61,45 +65,119 @@ class BLEInterface(MeshInterface):
 
         self.should_read = False
         self._closing = False
-
-        logger.debug("Threads starting")
-        self._want_receive = True
-        self._receiveThread: Optional[Thread] = Thread(
-            target=self._receiveFromRadioImpl, name="BLEReceive", daemon=True
-        )
-        self._receiveThread.start()
-        logger.debug("Threads running")
-
+        # Cleanup fields first: close() may run from the failure path below
+        # before the client connects or the atexit handler is registered,
+        # and it must find these initialized rather than trip over them.
         self.client: Optional[BLEClient] = None
+        self._exit_handler: Optional[Any] = None
+        self._want_receive = False
+        self._receiveThread: Optional[Thread] = None
+
         try:
+            logger.debug("Threads starting")
+            self._want_receive = True
+            self._receiveThread = Thread(
+                target=self._receiveFromRadioImpl, name="BLEReceive", daemon=True
+            )
+            self._receiveThread.start()
+            logger.debug("Threads running")
+
             logger.debug(f"BLE connecting to: {address if address else 'any'}")
             self.client = self.connect(address)
             logger.debug("BLE connected")
-        except BLEInterface.BLEError as e:
-            self.close()
-            raise e
 
-        if self.client.has_characteristic(LEGACY_LOGRADIO_UUID):
-            self.client.start_notify(
-                LEGACY_LOGRADIO_UUID, self.legacy_log_radio_handler
-            )
+            if self.client.has_characteristic(LEGACY_LOGRADIO_UUID):
+                self.client.start_notify(
+                    LEGACY_LOGRADIO_UUID, self.legacy_log_radio_handler
+                )
 
-        if self.client.has_characteristic(LOGRADIO_UUID):
-            self.client.start_notify(LOGRADIO_UUID, self.log_radio_handler)
+            if self.client.has_characteristic(LOGRADIO_UUID):
+                self.client.start_notify(LOGRADIO_UUID, self.log_radio_handler)
 
-        logger.debug("Mesh configure starting")
-        self._startConfig()
-        if not self.noProto:
-            self._waitConnected(timeout=60.0)
-            self.waitForConfig()
+            logger.debug("Mesh configure starting")
+            self._startConfig()
+            if not self.noProto:
+                self._waitConnected(timeout=60.0)
+                self.waitForConfig()
 
-        logger.debug("Register FROMNUM notify callback")
-        self.client.start_notify(FROMNUM_UUID, self.from_num_handler)
+            logger.debug("Register FROMNUM notify callback")
+            self.client.start_notify(FROMNUM_UUID, self.from_num_handler)
 
-        # We MUST run atexit (if we can) because otherwise (at least on linux) the BLE device is not disconnected
-        # and future connection attempts will fail.  (BlueZ kinda sucks)
-        # Note: the on disconnected callback will call our self.close which will make us nicely wait for threads to exit
-        self._exit_handler: Optional[Any] = atexit.register(self.client.disconnect)
+            # We MUST run atexit (if we can) because otherwise (at least on linux) the BLE device is not disconnected
+            # and future connection attempts will fail.  (BlueZ kinda sucks)
+            # Note: the on disconnected callback will call our self.close which will make us nicely wait for threads to exit
+            self._exit_handler = atexit.register(self.client.disconnect)
+        except Exception:
+            # If connecting or the handshake raises, the caller never
+            # receives a reference to this instance and cannot call close()
+            # themselves. Clean up the reader thread + client here (as
+            # StreamInterface does) so retries don't leak a connected BLE
+            # client; a cleanup failure must not mask the original error.
+            self._cleanup_after_failed_init()
+            raise
+
+    def _cleanup_after_failed_init(self) -> None:
+        """Best-effort, bounded cleanup when __init__ raises.
+
+        close() can hang (its disconnect GATT write waits on a future with
+        no timeout) or raise part-way (a failing client.disconnect() skips
+        client.close(), leaving the client's event-loop thread alive).
+        Nobody else can retry, so run close() on a daemon thread with a
+        deadline, then close whatever client is still assigned -- also
+        bounded, because client.close() joins the event-loop thread and
+        that thread may itself be blocked (e.g. a disconnect callback
+        waiting on a write future), so an unbounded fallback would keep
+        the original error from ever propagating.
+
+        A stalled want_config resend is blocked in future.result(None)
+        on its write; stopping the event loop without cancelling that
+        future first would leave the retry worker alive forever, so
+        cancel pending client work before close() stops the loop, then
+        join the worker with a deadline.
+        """
+        client = self.client
+        self._want_receive = False
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.cancel_pending()
+
+        def _close() -> None:
+            with contextlib.suppress(Exception):
+                self.close()
+
+        cleanup = Thread(target=_close, name="BLECleanup", daemon=True)
+        cleanup.start()
+        cleanup.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
+        if client is not None:
+            # close() may have started new pending work (its disconnect
+            # write) and then hung on it; cancel again so no worker is
+            # left blocked once the loop is stopped below.
+            with contextlib.suppress(Exception):
+                client.cancel_pending()
+        resend = getattr(self, "_wantConfigResendThread", None)
+        if resend is not None and resend is not current_thread() and resend.is_alive():
+            resend.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
+        if self.client is not None:
+            self._close_client_bounded(self.client)
+
+    def _close_client_bounded(self, client: "BLEClient") -> None:
+        """Close a client without letting a blocked event loop hang us.
+
+        BLEClient.close() joins its event-loop thread with no timeout;
+        if that thread is blocked, the join never returns. Run it on a
+        daemon thread and give up after the cleanup deadline -- the
+        caller is already failing and must surface its original error.
+        """
+
+        def _close_client() -> None:
+            with contextlib.suppress(Exception):
+                client.close()
+
+        closer = Thread(
+            target=_close_client, name="BLEClientCleanup", daemon=True
+        )
+        closer.start()
+        closer.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
 
     def __repr__(self):
         rep = f"BLEInterface(address={self.client.address if self.client else None!r}"
@@ -195,9 +273,48 @@ class BLEInterface(MeshInterface):
         # Bleak docs recommend always doing a scan before connecting (even if we know addr)
         device = self.find_device(address)
         client = BLEClient(device.address, disconnected_callback=lambda _: self.close())
-        client.connect()
-        client.discover()
+        try:
+            client.connect()
+            client.discover()
+        except Exception:
+            # Not yet assigned to self.client, so __init__'s cleanup cannot
+            # reach it: close the half-open client (and its event-loop
+            # thread) here rather than leak it on every retry. The
+            # disconnect waits on a future with no timeout, so bound it
+            # the same way constructor cleanup is bounded: a hung
+            # disconnect must not keep the original error from propagating
+            # or stop client.close() from running.
+            self._disconnect_bounded(client)
+            self._close_client_bounded(client)
+            raise
         return client
+
+    def _disconnect_bounded(self, client: "BLEClient") -> None:
+        """Disconnect a client, cancelling it after the cleanup deadline.
+
+        Starting the disconnect without waiting on it keeps a handle on
+        its future: on timeout the pending disconnect is cancelled while
+        the client's event loop still runs. A worker thread blocked in
+        disconnect() could not be cancelled, and once client.close()
+        stops the loop its future would never resolve, leaking the
+        thread on every failed attempt. Any failure here must not mask
+        the connect error or skip the client.close() that follows.
+        """
+        disconnect = None
+        try:
+            disconnect = client.bleak_client.disconnect()
+            future = client.async_run(disconnect)
+        except Exception:  # pylint: disable=W0718
+            if disconnect is not None:
+                disconnect.close()
+            return
+        try:
+            future.result(self._FAILURE_CLEANUP_TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            with contextlib.suppress(Exception):
+                future.cancel()
+        except Exception:  # pylint: disable=W0718
+            pass
 
     def _receiveFromRadioImpl(self) -> None:
         while self._want_receive:
@@ -211,6 +328,12 @@ class BLEInterface(MeshInterface):
                         continue
                     try:
                         b = bytes(self.client.read_gatt_char(FROMRADIO_UUID))
+                    except concurrent.futures.CancelledError:
+                        # Constructor-failure cleanup cancels pending
+                        # client work before stopping the loop; a read
+                        # cancelled that way is shutdown, not an error.
+                        self._want_receive = False
+                        return
                     except BleakDBusError as e:
                         # Device disconnected probably, so end our read loop immediately
                         logger.debug(f"Device disconnected, shutting down {e}")
@@ -289,6 +412,8 @@ class BLEClient:
     """Client for managing connection to a BLE device"""
 
     def __init__(self, address=None, **kwargs) -> None:
+        self._pending_futures: set = set()
+        self._pending_lock = Lock()
         self._loop_ready = Event()
         self._eventLoop = asyncio.new_event_loop()
         self._eventThread = Thread(
@@ -329,8 +454,24 @@ class BLEClient:
         self.async_await(self.bleak_client.start_notify(*args, **kwargs))
 
     def close(self):  # pylint: disable=C0116
-        self.async_run(self._stop_event_loop())
+        # Bypass async_run's pending tracking: cancel_pending() must
+        # never cancel the stop request itself.
+        asyncio.run_coroutine_threadsafe(self._stop_event_loop(), self._eventLoop)
         self._eventThread.join()
+
+    def cancel_pending(self) -> None:
+        """Cancel every in-flight operation waiting on this client.
+
+        Workers blocked in async_await() wait on future.result(None);
+        if the event loop is stopped without cancelling those futures,
+        they never resolve and the workers leak. Cancelling first lets
+        each waiter raise CancelledError and exit.
+        """
+        with self._pending_lock:
+            pending = list(self._pending_futures)
+        for future in pending:
+            with contextlib.suppress(Exception):
+                future.cancel()
 
     def __enter__(self):
         return self
@@ -355,7 +496,15 @@ class BLEClient:
         return result
 
     def async_run(self, coro):  # pylint: disable=C0116
-        return asyncio.run_coroutine_threadsafe(coro, self._eventLoop)
+        future = asyncio.run_coroutine_threadsafe(coro, self._eventLoop)
+        with self._pending_lock:
+            self._pending_futures.add(future)
+        future.add_done_callback(self._forget_pending)
+        return future
+
+    def _forget_pending(self, future) -> None:
+        with self._pending_lock:
+            self._pending_futures.discard(future)
 
     def _run_event_loop(self):
         try:

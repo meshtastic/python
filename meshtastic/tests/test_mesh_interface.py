@@ -2,6 +2,8 @@
 
 import logging
 import re
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -771,6 +773,165 @@ def test_waitConnected_does_not_restart_a_config_download_under_way():
         with pytest.raises(MeshInterface.MeshInterfaceError):
             iface._waitConnected(0.05)
     start.assert_not_called()
+
+
+@pytest.mark.unit
+def test_waitConnected_honours_configured_timeout():
+    """A short configured timeout caps the default connection wait (#1038)"""
+    iface = MeshInterface(timeout=1)
+    iface._timeout = Timeout(0.05)
+    start = time.monotonic()
+    with patch.object(iface, "_startConfig"):
+        with pytest.raises(MeshInterface.MeshInterfaceError):
+            iface._waitConnected()
+    assert time.monotonic() - start < 0.5
+
+
+@pytest.mark.unit
+def test_waitConnected_stops_when_interface_is_closed():
+    """close() from another thread ends a pending connect wait (#1039)"""
+    iface = MeshInterface()
+    iface._wantExit = False
+    errors = []
+
+    def wait():
+        try:
+            iface._waitConnected(30)
+        except MeshInterface.MeshInterfaceError as ex:
+            errors.append(str(ex))
+
+    with patch.object(iface, "_startConfig"):
+        worker = threading.Thread(target=wait)
+        worker.start()
+        time.sleep(0.2)
+        iface._wantExit = True  # what close() sets, for every transport
+        worker.join(2)
+    assert not worker.is_alive()
+    assert errors == ["Connection closed while waiting for connection completion"]
+
+
+@pytest.mark.unit
+def test_close_sets_want_exit_for_every_transport():
+    """MeshInterface.close() is the shared cancellation signal, BLE included"""
+    iface = MeshInterface()
+    assert iface._wantExit is False
+    seen_during_disconnect = []
+    with patch.object(
+        iface,
+        "_sendDisconnect",
+        side_effect=lambda: seen_during_disconnect.append(iface._wantExit),
+    ):
+        iface.close()
+    # The disconnect goes out before the signal: setting _wantExit first
+    # lets the stream reader exit and clear the stream, and the write
+    # would then silently skip the disconnect frame.
+    assert seen_during_disconnect == [False]
+    assert iface._wantExit is True
+
+    # The signal is set in a finally, so it still lands when
+    # _sendDisconnect() raises on an already-dead link.
+    iface = MeshInterface()
+    with patch.object(
+        iface, "_sendDisconnect", side_effect=RuntimeError("link dead")
+    ):
+        with pytest.raises(RuntimeError, match="link dead"):
+            iface.close()
+    assert iface._wantExit is True
+
+
+@pytest.mark.unit
+def test_waitConnected_raises_if_closed_as_the_wait_succeeds():
+    """A close() racing config completion must not return success"""
+    iface = MeshInterface()
+    iface.isConnected.set()
+    iface._wantExit = True
+    with patch.object(iface, "_startConfig"):
+        with pytest.raises(
+            MeshInterface.MeshInterfaceError, match="Connection closed"
+        ):
+            iface._waitConnected(30)
+
+
+@pytest.mark.unit
+def test_close_cancels_wait_before_disconnect_returns():
+    """A hung disconnect write must not keep a pending connect wait alive"""
+    iface = MeshInterface()
+    errors = []
+    disconnect_started = threading.Event()
+    release_disconnect = threading.Event()
+
+    def wait():
+        try:
+            iface._waitConnected(30)
+        except MeshInterface.MeshInterfaceError as ex:
+            errors.append(str(ex))
+
+    def hung_disconnect():
+        disconnect_started.set()
+        release_disconnect.wait()
+
+    with patch.object(iface, "_startConfig"), patch.object(
+        iface, "_sendDisconnect", side_effect=hung_disconnect
+    ):
+        worker = threading.Thread(target=wait)
+        worker.start()
+        time.sleep(0.2)
+        closer = threading.Thread(target=iface.close)
+        closer.start()
+        try:
+            assert disconnect_started.wait(2)
+            # _wantExit is still unset while the disconnect is in flight
+            # (the stream reader must not clear the stream first), yet the
+            # wait must already end rather than report success or hang.
+            assert iface._wantExit is False
+            worker.join(2)
+            assert not worker.is_alive()
+        finally:
+            release_disconnect.set()
+            closer.join(2)
+    assert not closer.is_alive()
+    assert iface._wantExit is True
+    assert errors == ["Connection closed while waiting for connection completion"]
+
+
+@pytest.mark.unit
+def test_waitConnected_timeout_not_blocked_by_hung_resend():
+    """A stalled want_config resend must not bypass the connect timeout"""
+    iface = MeshInterface()
+    release_resend = threading.Event()
+    resend_started = threading.Event()
+
+    def hung_resend():
+        resend_started.set()
+        release_resend.wait(2)
+
+    started = time.monotonic()
+    try:
+        with patch(
+            "meshtastic.mesh_interface.WANT_CONFIG_RETRY_SECS", 0.01
+        ), patch.object(iface, "_startConfig", side_effect=hung_resend):
+            with pytest.raises(
+                MeshInterface.MeshInterfaceError, match="Timed out"
+            ):
+                iface._waitConnected(0.2)
+    finally:
+        elapsed = time.monotonic() - started
+        release_resend.set()
+    assert resend_started.is_set()
+    assert elapsed < 1
+
+
+@pytest.mark.unit
+def test_waitConnected_surfaces_resend_failure():
+    """A failing want_config resend must not be swallowed by the wait"""
+    iface = MeshInterface()
+    with patch(
+        "meshtastic.mesh_interface.WANT_CONFIG_RETRY_SECS", 0.01
+    ), patch.object(
+        iface, "_startConfig", side_effect=RuntimeError("write failed")
+    ):
+        with pytest.raises(RuntimeError, match="write failed"):
+            iface._waitConnected(5)
 
 
 @pytest.mark.unit

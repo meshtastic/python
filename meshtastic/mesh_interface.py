@@ -106,6 +106,21 @@ class MeshInterface:  # pylint: disable=R0902
         self.debugOut = debugOut
         self.nodes: Optional[Dict[str, Dict]] = None  # FIXME
         self.isConnected: threading.Event = threading.Event()
+        # Shared cancellation signal: close() sets it for every transport
+        # (BLE has no reader loop of its own checking a transport flag), and
+        # _waitConnected polls it so a close() ends a pending connect wait.
+        self._wantExit: bool = False
+        # Set by close() before the disconnect write, which can itself
+        # block (a BLE GATT write waits on a future with no timeout).
+        # _waitConnected polls this too, so a hung disconnect cannot keep
+        # a pending connect wait alive or let it report success. It is
+        # separate from _wantExit because the stream reader must not see
+        # _wantExit until the disconnect frame has gone out.
+        self._connectCancelled: bool = False
+        # Retained so constructor-failure cleanup can cancel a stalled
+        # want_config resend write and join its worker instead of
+        # leaving it blocked on a future nobody will resolve.
+        self._wantConfigResendThread: Optional[threading.Thread] = None
         self.noProto: bool = noProto
         self.localNode: meshtastic.node.Node = meshtastic.node.Node(
             self, -1, timeout=timeout
@@ -147,7 +162,24 @@ class MeshInterface:  # pylint: disable=R0902
         if self.heartbeatTimer:
             self.heartbeatTimer.cancel()
 
-        self._sendDisconnect()
+        # Cancel any pending connect wait first: the disconnect write
+        # below can block, and the wait must end even if it never returns.
+        self._connectCancelled = True
+        try:
+            # Disconnect first, signal after: setting _wantExit first lets
+            # the stream reader exit and clear the stream, and the write
+            # would then silently skip the disconnect frame.
+            self._sendDisconnect()
+        finally:
+            # In a finally, so the cancellation signal still lands when
+            # _sendDisconnect() raises on an already-dead link.
+            self._wantExit = True
+
+    def _closeRequested(self) -> bool:
+        """Whether close() has begun, even if its disconnect is still hung"""
+        return getattr(self, "_wantExit", False) or getattr(
+            self, "_connectCancelled", False
+        )
 
     def __enter__(self):
         return self
@@ -1136,19 +1168,72 @@ class MeshInterface:  # pylint: disable=R0902
 
         A radio that is restarting when we connect can drop our want_config, and
         then never sends its config. While nothing of the config has arrived,
-        ask again every WANT_CONFIG_RETRY_SECS."""
+        ask again every WANT_CONFIG_RETRY_SECS.
+
+        A timeout configured on the interface caps this wait, so a caller
+        asking for replies within e.g. 2 seconds is not held here for the
+        full default. Closing the interface from another thread also ends
+        the wait instead of leaving connect() blocked until the deadline."""
         if not self.noProto:
+            timeout = min(timeout, self._timeout.expireTimeout)
             deadline = time.monotonic() + timeout
+            next_retry = time.monotonic() + WANT_CONFIG_RETRY_SECS
+            # The resend runs off this thread: on BLE its write waits on a
+            # future with no timeout, so a stalled resend done inline
+            # would bypass both the deadline and close() cancellation.
+            # Single-flight, so retries never stack up behind a hung one,
+            # and a resend failure is surfaced here rather than swallowed
+            # by the thread.
+            resend_thread: Optional[threading.Thread] = None
+            resend_errors: List[BaseException] = []
+
+            def _resend() -> None:
+                # Scheduling delay must not let a retry land after the
+                # radio started answering, the wait ended, or close().
+                if (
+                    self.myInfo is not None
+                    or self._closeRequested()
+                    or time.monotonic() >= deadline
+                ):
+                    return
+                try:
+                    self._startConfig()
+                except BaseException as ex:  # pylint: disable=W0718
+                    resend_errors.append(ex)
+
             while not self.isConnected.wait(
-                max(0.0, min(WANT_CONFIG_RETRY_SECS, deadline - time.monotonic()))
+                max(0.0, min(0.1, deadline - time.monotonic()))
             ):
-                if time.monotonic() >= deadline:
+                if self._closeRequested():
+                    raise MeshInterface.MeshInterfaceError(
+                        "Connection closed while waiting for connection completion"
+                    )
+                if resend_errors:
+                    raise resend_errors[0]
+                now = time.monotonic()
+                if now >= deadline:
                     raise MeshInterface.MeshInterfaceError(
                         "Timed out waiting for connection completion"
                     )
-                if self.myInfo is None:
+                if (
+                    self.myInfo is None
+                    and now >= next_retry
+                    and (resend_thread is None or not resend_thread.is_alive())
+                ):
                     logger.info("No reply to want_config, sending it again")
-                    self._startConfig()
+                    resend_thread = threading.Thread(
+                        target=_resend, name="WantConfigRetry", daemon=True
+                    )
+                    self._wantConfigResendThread = resend_thread
+                    resend_thread.start()
+                    next_retry = now + WANT_CONFIG_RETRY_SECS
+            # close() may have landed just as isConnected was set, exiting
+            # the loop above without the in-loop check ever running. A
+            # closed interface must not report a successful connection.
+            if self._closeRequested():
+                raise MeshInterface.MeshInterfaceError(
+                    "Connection closed while waiting for connection completion"
+                )
 
         # If we failed while connecting, raise the connection to the client
         if self.failure:
