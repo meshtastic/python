@@ -117,6 +117,10 @@ class MeshInterface:  # pylint: disable=R0902
         # separate from _wantExit because the stream reader must not see
         # _wantExit until the disconnect frame has gone out.
         self._connectCancelled: bool = False
+        # Retained so constructor-failure cleanup can cancel a stalled
+        # want_config resend write and join its worker instead of
+        # leaving it blocked on a future nobody will resolve.
+        self._wantConfigResendThread: Optional[threading.Thread] = None
         self.noProto: bool = noProto
         self.localNode: meshtastic.node.Node = meshtastic.node.Node(
             self, -1, timeout=timeout
@@ -1220,6 +1224,7 @@ class MeshInterface:  # pylint: disable=R0902
                     resend_thread = threading.Thread(
                         target=_resend, name="WantConfigRetry", daemon=True
                     )
+                    self._wantConfigResendThread = resend_thread
                     resend_thread.start()
                     next_retry = now + WANT_CONFIG_RETRY_SECS
             # close() may have landed just as isConnected was set, exiting

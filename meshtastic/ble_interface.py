@@ -9,7 +9,7 @@ import struct
 import sys
 import time
 import io
-from threading import Thread, Event
+from threading import Thread, Event, Lock, current_thread
 from typing import Any, List, Optional
 
 import google.protobuf
@@ -123,8 +123,23 @@ class BLEInterface(MeshInterface):
         no timeout) or raise part-way (a failing client.disconnect() skips
         client.close(), leaving the client's event-loop thread alive).
         Nobody else can retry, so run close() on a daemon thread with a
-        deadline, then close whatever client is still assigned.
+        deadline, then close whatever client is still assigned -- also
+        bounded, because client.close() joins the event-loop thread and
+        that thread may itself be blocked (e.g. a disconnect callback
+        waiting on a write future), so an unbounded fallback would keep
+        the original error from ever propagating.
+
+        A stalled want_config resend is blocked in future.result(None)
+        on its write; stopping the event loop without cancelling that
+        future first would leave the retry worker alive forever, so
+        cancel pending client work before close() stops the loop, then
+        join the worker with a deadline.
         """
+        client = self.client
+        self._want_receive = False
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.cancel_pending()
 
         def _close() -> None:
             with contextlib.suppress(Exception):
@@ -133,9 +148,36 @@ class BLEInterface(MeshInterface):
         cleanup = Thread(target=_close, name="BLECleanup", daemon=True)
         cleanup.start()
         cleanup.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
-        if self.client is not None:
+        if client is not None:
+            # close() may have started new pending work (its disconnect
+            # write) and then hung on it; cancel again so no worker is
+            # left blocked once the loop is stopped below.
             with contextlib.suppress(Exception):
-                self.client.close()
+                client.cancel_pending()
+        resend = getattr(self, "_wantConfigResendThread", None)
+        if resend is not None and resend is not current_thread() and resend.is_alive():
+            resend.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
+        if self.client is not None:
+            self._close_client_bounded(self.client)
+
+    def _close_client_bounded(self, client: "BLEClient") -> None:
+        """Close a client without letting a blocked event loop hang us.
+
+        BLEClient.close() joins its event-loop thread with no timeout;
+        if that thread is blocked, the join never returns. Run it on a
+        daemon thread and give up after the cleanup deadline -- the
+        caller is already failing and must surface its original error.
+        """
+
+        def _close_client() -> None:
+            with contextlib.suppress(Exception):
+                client.close()
+
+        closer = Thread(
+            target=_close_client, name="BLEClientCleanup", daemon=True
+        )
+        closer.start()
+        closer.join(timeout=self._FAILURE_CLEANUP_TIMEOUT)
 
     def __repr__(self):
         rep = f"BLEInterface(address={self.client.address if self.client else None!r}"
@@ -243,8 +285,7 @@ class BLEInterface(MeshInterface):
             # disconnect must not keep the original error from propagating
             # or stop client.close() from running.
             self._disconnect_bounded(client)
-            with contextlib.suppress(Exception):
-                client.close()
+            self._close_client_bounded(client)
             raise
         return client
 
@@ -287,6 +328,12 @@ class BLEInterface(MeshInterface):
                         continue
                     try:
                         b = bytes(self.client.read_gatt_char(FROMRADIO_UUID))
+                    except concurrent.futures.CancelledError:
+                        # Constructor-failure cleanup cancels pending
+                        # client work before stopping the loop; a read
+                        # cancelled that way is shutdown, not an error.
+                        self._want_receive = False
+                        return
                     except BleakDBusError as e:
                         # Device disconnected probably, so end our read loop immediately
                         logger.debug(f"Device disconnected, shutting down {e}")
@@ -365,6 +412,8 @@ class BLEClient:
     """Client for managing connection to a BLE device"""
 
     def __init__(self, address=None, **kwargs) -> None:
+        self._pending_futures: set = set()
+        self._pending_lock = Lock()
         self._loop_ready = Event()
         self._eventLoop = asyncio.new_event_loop()
         self._eventThread = Thread(
@@ -405,8 +454,24 @@ class BLEClient:
         self.async_await(self.bleak_client.start_notify(*args, **kwargs))
 
     def close(self):  # pylint: disable=C0116
-        self.async_run(self._stop_event_loop())
+        # Bypass async_run's pending tracking: cancel_pending() must
+        # never cancel the stop request itself.
+        asyncio.run_coroutine_threadsafe(self._stop_event_loop(), self._eventLoop)
         self._eventThread.join()
+
+    def cancel_pending(self) -> None:
+        """Cancel every in-flight operation waiting on this client.
+
+        Workers blocked in async_await() wait on future.result(None);
+        if the event loop is stopped without cancelling those futures,
+        they never resolve and the workers leak. Cancelling first lets
+        each waiter raise CancelledError and exit.
+        """
+        with self._pending_lock:
+            pending = list(self._pending_futures)
+        for future in pending:
+            with contextlib.suppress(Exception):
+                future.cancel()
 
     def __enter__(self):
         return self
@@ -431,7 +496,15 @@ class BLEClient:
         return result
 
     def async_run(self, coro):  # pylint: disable=C0116
-        return asyncio.run_coroutine_threadsafe(coro, self._eventLoop)
+        future = asyncio.run_coroutine_threadsafe(coro, self._eventLoop)
+        with self._pending_lock:
+            self._pending_futures.add(future)
+        future.add_done_callback(self._forget_pending)
+        return future
+
+    def _forget_pending(self, future) -> None:
+        with self._pending_lock:
+            self._pending_futures.discard(future)
 
     def _run_event_loop(self):
         try:
